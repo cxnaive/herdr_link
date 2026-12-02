@@ -22,7 +22,7 @@ be left empty. Launch controls wait for the result, and uncertain outcomes requi
 manual inspection before creating again. Neither launch nor model changes are
 silently retried after a lost acknowledgement.
 
-## Project directories (after v0.3.4)
+## Project directories (v0.3.5+)
 
 A controller can create a workspace or start an Agent in an existing local
 absolute directory accessible to the Relay's OS account. It need not be under

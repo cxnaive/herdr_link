@@ -39,7 +39,7 @@ Gateway 只需开放业务端口 TCP 8377，管理页通过 SSH 转发。Relay �
 
 在运行 Agent 的 Windows 10/11 x86_64 电脑上安装原生 Herdr（已验证 0.9.5）与 PowerShell 7。保留 Herdr 完整安装包中的 ConPTY 文件，并让 `herdr.exe` 可通过 PATH 找到。Relay 与 Herdr 使用同一普通用户。
 
-解压 `herdr-link-relay-@VERSION@-windows-amd64.zip`，在包内目录打开 PowerShell 7：
+**首次安装**：解压 `herdr-link-relay-@VERSION@-windows-amd64.zip`，在包内目录打开 PowerShell 7。**已有配对请跳过以下初始化和接入步骤**，按本节末尾的升级说明启动新 Relay：
 
 ```powershell
 ./install.ps1

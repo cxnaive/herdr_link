@@ -5,6 +5,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-02
+
 ### Fixed
 - Start Codex from Android or desktop through a Windows Relay when `codex` resolves to the npm PowerShell shim. The default thread-title array survives Windows PowerShell 5.1 argument forwarding; explicit user overrides still take precedence.
 - Create workspaces and start Agents in accessible local project directories outside the Relay user's home, without a per-directory allowlist. Android and desktop accept Windows drive paths as well as Unix paths; the Relay verifies the selected workspace still points to the requested directory before starting.

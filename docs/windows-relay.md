@@ -59,7 +59,7 @@ Relay 保持运行，再开一个 PowerShell：
 & codex -c "tui.terminal_title=['thread-id','thread-name']"
 ```
 
-## 在其他盘的项目中创建 Agent（v0.3.4 之后）
+## 在其他盘的项目中创建 Agent（v0.3.5 起）
 
 更新 **Windows Relay 和使用的 Android／桌面客户端** 后，可直接在已有的 `D:\platform` 工作空间点“＋ Agent”。无需把项目移到用户目录、添加白名单或重新配对。若项目还未加入 Herdr，可先用控制者的“创建工作区／添加项目”输入完整路径。目录必须已经存在，并能由运行 Relay 的普通 Windows 用户访问。`D:platform` 不是绝对路径，UNC／设备路径也不支持。工作空间已移动时请刷新再选，Relay 不会在另一个同名目录中启动。
 
