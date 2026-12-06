@@ -294,3 +294,116 @@ func TestWindowsCodexLockDirectoryAcceptsAliasesButRejectsReparsePoints(t *testi
 		}
 	}
 }
+
+func startWindowsCodexLockHelper(t *testing.T, path, mode string) (*exec.Cmd, func()) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWindowsCodexLockHelper$")
+	cmd.Env = append(os.Environ(), "HERDR_TEST_CODEX_LOCK_FILE="+path, "HERDR_TEST_CODEX_LOCK_MODE="+mode)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var closeOnce sync.Once
+	stop := func() {
+		closeOnce.Do(func() {
+			in.Close()
+			cmd.Wait()
+		})
+	}
+	t.Cleanup(stop)
+	ready := make(chan bool, 1)
+	go func() {
+		scanner := bufio.NewScanner(out)
+		for scanner.Scan() {
+			if scanner.Text() == "LOCK_READY" {
+				ready <- true
+				return
+			}
+		}
+		ready <- false
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("lock helper failed")
+		}
+	case <-time.After(5 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("lock helper timeout")
+	}
+	return cmd, stop
+}
+
+func TestWindowsCodexWriterSkipsUnownedLocksAndRejectsAmbiguousSecondHolder(t *testing.T) {
+	dir := t.TempDir()
+	locks := filepath.Join(dir, "thread-writer-locks")
+	if err := os.Mkdir(locks, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 30; i++ {
+		stale := filepath.Join(locks, fmt.Sprintf("00000000-0000-4000-8000-%012x.lock", i))
+		if err := os.WriteFile(stale, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(locks, reportID+".lock")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner, stopOwner := startWindowsCodexLockHelper(t, path, "exclusive")
+	defer stopOwner()
+
+	sessions := filepath.Join(dir, "sessions")
+	started := time.Now()
+	writers, err := codexProcessWriters(owner.Process.Pid, sessions)
+	elapsed := time.Since(started)
+	if err != nil || len(writers) != 1 || writers[reportID] == "" {
+		t.Fatalf("writers=%v err=%v elapsed=%s", writers, err, elapsed)
+	}
+	t.Logf("codexProcessWriters with 30 stale locks + 1 owned lock took %s", elapsed)
+	// Confirm the fast per-process handle pre-filter ran rather than scanning
+	// all 31 lock files via FileProcessIdsUsingFileInformation.
+	if fileType, ok := codexWindowsDiscoverFileObjectType(0); !ok || fileType == 0 {
+		// Force type discovery via a handle to locks so we verify the fast path directly.
+		f, openErr := os.Open(locks)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		ft, ok := codexWindowsDiscoverFileObjectType(windows.Handle(f.Fd()))
+		f.Close()
+		if !ok || ft == 0 {
+			t.Fatal("failed to discover File ObjectTypeIndex")
+		}
+		fileType = ft
+	}
+	birth, birthErr := codexProcessStart(owner.Process.Pid)
+	if birthErr != nil {
+		t.Fatal(birthErr)
+	}
+	if openFiles, ok := codexWindowsOpenDiskFiles(owner.Process.Pid, birth, codexWindowsFileObjectType.Load()); !ok || len(openFiles) == 0 {
+		t.Fatalf("per-process open disk file filter fell back unexpectedly: ok=%v count=%d", ok, len(openFiles))
+	}
+
+	// A second process opening an unlocked handle on the same lock file must
+	// still fail closed as ambiguous ownership.
+	_, stopPeer := startWindowsCodexLockHelper(t, path, "unlocked")
+	if ambiguous, err := codexProcessWriters(owner.Process.Pid, sessions); err == nil || len(ambiguous) != 0 {
+		stopPeer()
+		t.Fatalf("ambiguous second handle accepted: writers=%v err=%v", ambiguous, err)
+	}
+	stopPeer()
+
+	// After the peer closes its handle, exclusive ownership is valid again.
+	after, err := codexProcessWriters(owner.Process.Pid, sessions)
+	if err != nil || len(after) != 1 || after[reportID] != writers[reportID] {
+		t.Fatalf("after peer close: writers=%v err=%v", after, err)
+	}
+}

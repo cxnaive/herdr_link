@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -241,11 +242,41 @@ func TestReadOnlyDSNEncodesSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(dsn, "file:///") {
+		t.Fatalf("dsn = %q, want file:/// prefix with empty authority", dsn)
+	}
 	if !strings.Contains(dsn, "my%20state.db") {
 		t.Fatalf("dsn = %q, want percent-encoded space", dsn)
 	}
 	if !strings.Contains(dsn, "mode=ro") || !strings.Contains(dsn, "query_only") {
 		t.Fatalf("dsn missing read-only options: %q", dsn)
+	}
+}
+
+func TestNativeQueryJSONVerbatimWindowsPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows verbatim drive path test")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	database := filepath.Join(dir, "state.db")
+	if err := seedDatabaseWrite(database); err != nil {
+		t.Fatal(err)
+	}
+	exec, err := Resolve(BackendNative, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := exec.QueryJSON(context.Background(), `\\?\`+database, `SELECT id AS session_id FROM sessions;`, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["session_id"] != "abc" {
+		t.Fatalf("rows = %#v", rows)
 	}
 }
 

@@ -25,13 +25,18 @@ type codexWindowsProcess struct {
 func codexProcessProofSupported() bool { return runtime.GOARCH == "amd64" }
 
 func codexWindowsHandle(pid int, memory bool) (windows.Handle, string, error) {
-	if pid <= 0 {
-		return 0, "", errCodexProcessStart
-	}
 	rights := uint32(windows.PROCESS_QUERY_LIMITED_INFORMATION)
 	if memory {
 		rights |= windows.PROCESS_QUERY_INFORMATION | windows.PROCESS_VM_READ
 	}
+	return codexWindowsHandleWithRights(pid, rights)
+}
+
+func codexWindowsHandleWithRights(pid int, rights uint32) (windows.Handle, string, error) {
+	if pid <= 0 {
+		return 0, "", errCodexProcessStart
+	}
+	rights |= windows.PROCESS_QUERY_LIMITED_INFORMATION
 	h, err := windows.OpenProcess(rights, false, uint32(pid))
 	if err != nil {
 		return 0, "", err

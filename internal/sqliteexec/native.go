@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -127,11 +128,23 @@ func readOnlyDSN(database string) (string, error) {
 		}
 		path = abs
 	}
-	// url.URL encodes spaces and reserved characters; scheme file + absolute
-	// Path yields file:///... which modernc accepts for read-only opens.
+	if runtime.GOOS == "windows" && len(path) >= 7 && strings.HasPrefix(path, `\\?\`) &&
+		((path[4] >= 'A' && path[4] <= 'Z') || (path[4] >= 'a' && path[4] <= 'z')) &&
+		path[5] == ':' && (path[6] == '\\' || path[6] == '/') {
+		path = path[4:]
+	}
+	// url.URL encodes spaces and reserved characters. On Windows,
+	// filepath.ToSlash yields "C:/..." without a leading slash, which
+	// url.URL.String formats as "file://C:/..." (making SQLite reject "C:" as
+	// an invalid URI authority). Ensure Path starts with "/" so every platform
+	// yields "file:///..." with an empty authority.
+	slashPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
 	u := url.URL{
 		Scheme:   "file",
-		Path:     filepath.ToSlash(path),
+		Path:     slashPath,
 		RawQuery: "mode=ro&_pragma=query_only(1)",
 	}
 	return u.String(), nil

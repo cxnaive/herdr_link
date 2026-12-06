@@ -341,18 +341,18 @@ func (s *Server) enrichCodexRuntime(ctx context.Context, agents []*coordinator.A
 	}
 }
 
-func (s *Server) codexPrimaryCurrent(ctx context.Context, a *coordinator.AgentState) bool {
+func (s *Server) codexPrimaryObservation(ctx context.Context, a *coordinator.AgentState) (codexObservation, bool) {
 	if a == nil {
-		return false
+		return codexObservation{}, false
 	}
 	if a.Agent != "codex" {
-		return true
+		return codexObservation{}, true
 	}
 	if a.BindingState == "" {
-		return s.herdrC == nil && (s.conversationM == nil || a.SessionID == "" || s.conversationM.CodexSessionProjectMatches(a.Cwd, a.SessionID))
+		return codexObservation{}, s.herdrC == nil && (s.conversationM == nil || a.SessionID == "" || s.conversationM.CodexSessionProjectMatches(a.Cwd, a.SessionID))
 	}
 	if a.BindingState != "verified" || !s.codexBindings.current(a) {
-		return false
+		return codexObservation{}, false
 	}
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -364,6 +364,11 @@ func (s *Server) codexPrimaryCurrent(ctx context.Context, a *coordinator.AgentSt
 			s.poller.Wake()
 		}
 	}
+	return obs, valid
+}
+
+func (s *Server) codexPrimaryCurrent(ctx context.Context, a *coordinator.AgentState) bool {
+	_, valid := s.codexPrimaryObservation(ctx, a)
 	return valid
 }
 

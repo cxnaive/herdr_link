@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -265,5 +266,30 @@ func TestCodexBindingMetadataReadsOnlyExactHeaderAndPreservesChildScope(t *testi
 	}
 	if _, _, reason := reader.CodexBindingMetadata("/parent-worktree", secondSessionID); reason != "herdr_history_unavailable" {
 		t.Fatalf("selected another session: %s", reason)
+	}
+}
+
+func TestCodexIndexAcceptsWindowsVerbatimDrivePath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows verbatim drive path test")
+	}
+	reader, home := testReader(t)
+	root := filepath.Join(home, ".codex", "sessions")
+	path := codexRolloutFixture(t, root, "rollout-2026-11-03T01-00-00-"+testSessionID+".jsonl", testSessionID, "verbatim response")
+	codexIndexFixture(t, filepath.Dir(root), "state_5.sqlite", testSessionID, `\\?\`+path)
+
+	location := reader.Locate("codex", `D:\work`, testSessionID)
+	if location.Path != path {
+		t.Fatalf("location = %#v, want %q", location, path)
+	}
+	page, err := reader.ReadFor("codex", `D:\work`, testSessionID, "", 80)
+	if err != nil || !page.Available || len(page.Entries) != 1 || page.Entries[0].Text != "verbatim response" {
+		t.Fatalf("page=%#v err=%v", page, err)
+	}
+
+	outside := codexRolloutFixture(t, t.TempDir(), "rollout-outside-"+secondSessionID+".jsonl", secondSessionID, "private")
+	codexIndexFixture(t, filepath.Dir(root), "state_6.sqlite", secondSessionID, `\\?\`+outside)
+	if got := findCodexSession([]string{root}, secondSessionID); got.Path != "" {
+		t.Fatalf("escaped confinement via verbatim path: %#v", got)
 	}
 }

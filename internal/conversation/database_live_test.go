@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -282,12 +281,6 @@ func TestDatabaseLivePagingDoesNotConsumeAnotherViewersDelta(t *testing.T) {
 			}
 		})
 	}
-}
-
-func liveCPU() time.Duration {
-	var usage syscall.Rusage
-	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &usage)
-	return time.Duration(usage.Utime.Sec+usage.Stime.Sec)*time.Second + time.Duration(usage.Utime.Usec+usage.Stime.Usec)*time.Microsecond
 }
 
 func TestDatabaseLiveLargeStore(t *testing.T) {

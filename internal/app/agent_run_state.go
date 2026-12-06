@@ -45,14 +45,14 @@ func (s *Server) agentRunState(ctx context.Context, in protocol.Inbound) (codexr
 		return codexruntime.RunState{}, codexruntime.ErrRunStateUnavailable
 	}
 	if agent.BindingMode == "standalone" {
-		if !s.codexPrimaryCurrent(ctx, agent) || validateExactPaneTarget(s.state, in, true) != nil || herdr.CheckDispatch(ctx) != nil {
+		obs, valid := s.codexPrimaryObservation(ctx, agent)
+		if !valid || validateExactPaneTarget(s.state, in, true) != nil || herdr.CheckDispatch(ctx) != nil {
 			return codexruntime.RunState{}, codexruntime.ErrRunStateUnavailable
 		}
 		if s.conversationM == nil {
 			return codexFallback, nil
 		}
-		obs, ok := s.observeCodexRuntime(ctx, []*coordinator.AgentState{agent})[agent.PaneID]
-		if !ok || obs.reason != "" || obs.thread.ID != agent.SessionID || obs.run == nil || !s.codexBindings.current(agent) || herdr.CheckDispatch(ctx) != nil || validateExactPaneTarget(s.state, in, true) != nil {
+		if obs.run == nil || !s.codexBindings.current(agent) || herdr.CheckDispatch(ctx) != nil || validateExactPaneTarget(s.state, in, true) != nil {
 			return codexruntime.RunState{}, codexruntime.ErrRunStateUnavailable
 		}
 		return *obs.run, nil

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,7 +70,7 @@ func indexedCodexSession(root, sessionID string) (Location, bool) {
 		}
 		// An indexed but unavailable segment must not silently fall back to an
 		// obsolete log or to a different session in another configured root.
-		path := rows[0].Path
+		path := normalizeWindowsVerbatimDrivePath(rows[0].Path)
 		if !filepath.IsAbs(path) || !strings.HasSuffix(strings.ToLower(path), ".jsonl") {
 			return Location{}, true
 		}
@@ -83,6 +84,21 @@ func indexedCodexSession(root, sessionID string) (Location, bool) {
 		return Location{Path: path, Root: root}, true
 	}
 	return Location{}, false
+}
+
+func normalizeWindowsVerbatimDrivePath(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	// Codex on Windows records verbatim drive paths (`\\?\C:\...`) in
+	// state_*.sqlite. Strip only the verbatim drive prefix so filepath.Rel
+	// against normal drive roots succeeds; never unwrap UNC or device paths.
+	if len(path) >= 7 && strings.HasPrefix(path, `\\?\`) &&
+		((path[4] >= 'A' && path[4] <= 'Z') || (path[4] >= 'a' && path[4] <= 'z')) &&
+		path[5] == ':' && (path[6] == '\\' || path[6] == '/') {
+		return path[4:]
+	}
+	return path
 }
 
 func codexSessionHeaderMatches(path, sessionID string) bool {

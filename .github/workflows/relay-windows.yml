@@ -94,8 +94,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows fixture Gateway build failed.' }
       - name: Windows pipe, ACL and process-tree tests
         run: |
-          go test -count=1 -timeout=90s ./internal/localipc ./internal/privatepath ./internal/processjob
-          if ($LASTEXITCODE -ne 0) { throw 'Windows platform boundary tests failed.' }
+          go test -count=1 -timeout=90s ./internal/localipc ./internal/privatepath ./internal/processjob ./internal/sqliteexec
+          if ($LASTEXITCODE -ne 0) { throw 'Windows platform boundary or SQLite tests failed.' }
+          go test -count=1 -timeout=90s -run '^(TestAgy|TestCodexIndex)' ./internal/conversation
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Agy/Codex conversation reader tests failed.' }
           go test -count=1 -timeout=90s -run '^(TestWindowsCodex|TestCodexTitleLayoutRequiresExplicitNativeArgs)' ./internal/app
           if ($LASTEXITCODE -ne 0) { throw 'Windows Codex ownership tests failed.' }
           go test -count=1 ./internal/coordinator -run '^(TestProjectCwd|TestWindowsPowerShellCodexTitleArgv|TestCodexTitleArgvAcrossPlatforms|TestAdvertisedLaunchDefaultsMatchEffectiveArgsAndAreIndependent)'
