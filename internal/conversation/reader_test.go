@@ -26,6 +26,9 @@ func testReader(t *testing.T) (*Reader, string) {
 	t.Setenv(agentroots.HermesListEnv, "")
 	t.Setenv(agentroots.CursorListEnv, "")
 	home := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
 	return NewReader(home), home
 }
 
