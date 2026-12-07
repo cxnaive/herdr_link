@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
@@ -48,6 +49,57 @@ func (d *Dispatcher) HandleWorkspaceCreate(
 	d.recordActivity(action, "created", "Created workspace "+label, "", requestID)
 	return completed(requestID, action, "", map[string]any{
 		"workspace_id": created.WorkspaceID,
+		"pane_id":      created.PaneID,
+		"tab_id":       created.TabID,
+		"cwd":          resolved,
+		"label":        label,
+	})
+}
+
+func (d *Dispatcher) HandleTerminalCreate(
+	ctx context.Context,
+	requestID, workspaceID, cwd, label string,
+) *CommandResult {
+	const action = "terminal_create"
+	workspace, result := d.workspaceTarget(requestID, action, workspaceID)
+	if result != nil {
+		return result
+	}
+	targetCwd := strings.TrimSpace(cwd)
+	if targetCwd == "" {
+		targetCwd = workspace.Cwd
+	}
+	resolved, err := resolveProjectCwd(targetCwd)
+	if err != nil {
+		return d.fail(requestID, action, "", err.Error())
+	}
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "终端"
+	}
+	if err := validWorkspaceLabel(label); err != nil {
+		return d.fail(requestID, action, "", err.Error())
+	}
+	if strings.ContainsFunc(label, unicode.IsControl) {
+		return d.fail(requestID, action, "", "Terminal label contains invalid characters")
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, workspaceCommandDeadline)
+	defer cancel()
+	d.admitTopology(ctx)
+	d.topologyMu.Lock()
+	defer d.topologyMu.Unlock()
+	created, err := d.herdr.TabCreate(commandCtx, workspace.ID, resolved, label)
+	if err != nil {
+		return d.failTopologyErr(requestID, action, "", err)
+	}
+	createdWorkspaceID := created.WorkspaceID
+	if createdWorkspaceID == "" {
+		createdWorkspaceID = workspace.ID
+	}
+	d.topologyChanged()
+	d.recordActivity(action, "created", "Created terminal "+label, created.PaneID, requestID)
+	return completed(requestID, action, created.PaneID, map[string]any{
+		"workspace_id": createdWorkspaceID,
 		"pane_id":      created.PaneID,
 		"tab_id":       created.TabID,
 		"cwd":          resolved,

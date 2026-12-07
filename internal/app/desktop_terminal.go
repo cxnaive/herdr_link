@@ -44,6 +44,30 @@ func (s *Server) desktopTerminalCurrent(ctx context.Context, client *transport.C
 	return err == nil && ctx.Err() == nil && check.Err() == nil && pane != nil && pane.ID == in.PaneID && pane.TerminalID == in.Target.TerminalID && s.authorizeDeviceAction(client, action, "") == nil && validateExactPaneTarget(s.state, in, true) == nil
 }
 
+func sameTerminalBinding(a, b protocol.TargetRef) bool {
+	return a.ServerSessionID == b.ServerSessionID && a.PaneID == b.PaneID && a.TerminalID != "" && a.TerminalID == b.TerminalID
+}
+
+// desktopTerminalBindingCurrent checks that an already-attached direct terminal
+// stream is still authorized and still refers to the same live PTY
+// (server_session_id, pane_id, terminal_id). Agent session or binding changes
+// inside the same PTY must not drop the user's terminal connection.
+func (s *Server) desktopTerminalBindingCurrent(client *transport.ClientConn, target protocol.TargetRef) bool {
+	action, _ := protocol.ClassifyAction("terminal_open")
+	if s.authorizeDeviceAction(client, action, "") != nil {
+		return false
+	}
+	agent, ok := s.state.Agent(target.PaneID)
+	if !ok {
+		return false
+	}
+	serverSessionID := agent.ServerSessionID
+	if serverSessionID == "" {
+		serverSessionID = "primary"
+	}
+	return target.ServerSessionID == serverSessionID && target.TerminalID != "" && target.TerminalID == agent.TerminalID
+}
+
 func (s *Server) handleDesktopTerminal(ctx context.Context, client *transport.ClientConn, in protocol.Inbound, admitted func()) {
 	fail := func(message string) {
 		s.sendCommandResult(client, in.RequestID, in.Type, false, "failed", message, in.PaneID, nil)
@@ -112,13 +136,11 @@ func (s *Server) handleDesktopTerminal(ctx context.Context, client *transport.Cl
 		return
 	}
 	defer st.mu.Unlock()
-	if in.StreamID != st.id || in.Target == nil || *in.Target != st.target {
+	if in.StreamID != st.id || in.Target == nil || !sameTerminalBinding(*in.Target, st.target) {
 		fail("终端连接身份不匹配")
 		return
 	}
-	check, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if !s.desktopTerminalCurrent(check, client, in) {
+	if !s.desktopTerminalBindingCurrent(client, st.target) {
 		st.cancel()
 		st.stream.Close()
 		fail("终端身份或权限已变化")
@@ -182,10 +204,18 @@ func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.Clie
 				st.stream.Close()
 				return
 			case <-tick.C:
-				action, _ := protocol.ClassifyAction("terminal_open")
-				if s.authorizeDeviceAction(client, action, "") != nil || validateExactPaneTarget(s.state, in, true) != nil {
+				if !s.desktopTerminalBindingCurrent(client, st.target) {
 					st.stream.Close()
 					return
+				}
+				if s.herdrC != nil {
+					check, cancel := context.WithTimeout(ctx, 2*time.Second)
+					pane, err := s.herdrC.PaneGet(check, st.target.PaneID)
+					cancel()
+					if err == nil && pane != nil && (pane.ID != st.target.PaneID || pane.TerminalID != st.target.TerminalID) {
+						st.stream.Close()
+						return
+					}
 				}
 			}
 		}
@@ -194,15 +224,25 @@ func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.Clie
 	for {
 		frame, err := st.stream.Read()
 		if err != nil {
-			s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": "终端已断开；远端 Agent 继续运行。"})
+			reason := "终端已断开；远端 Agent 继续运行。"
+			if !s.desktopTerminalBindingCurrent(client, st.target) {
+				reason = "终端身份或权限已变化，连接已关闭。"
+			}
+			s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": reason})
 			return
 		}
-		action, _ := protocol.ClassifyAction("terminal_open")
-		if s.authorizeDeviceAction(client, action, "") != nil || validateExactPaneTarget(s.state, in, true) != nil {
+		if !s.desktopTerminalBindingCurrent(client, st.target) {
+			s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": "终端身份或权限已变化，连接已关闭。"})
 			return
 		}
 		sequence++
-		if !s.hub.Send(client, map[string]any{"type": "terminal_output", "stream_id": st.id, "sequence": sequence, "columns": frame.Columns, "rows": frame.Rows, "data": base64.StdEncoding.EncodeToString(frame.Data)}) {
+		sendCtx, cancelSend := context.WithTimeout(ctx, 15*time.Second)
+		sent := s.hub.SendBackpressured(sendCtx, client, map[string]any{"type": "terminal_output", "stream_id": st.id, "sequence": sequence, "columns": frame.Columns, "rows": frame.Rows, "data": base64.StdEncoding.EncodeToString(frame.Data)})
+		cancelSend()
+		if !sent {
+			if client.Context().Err() == nil {
+				s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": "终端输出阻塞超时，请重新连接。"})
+			}
 			return
 		}
 	}

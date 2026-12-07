@@ -104,6 +104,7 @@ func mutateAction(operation string, coordinated, audited bool) ActionMetadata {
 }
 
 var actionCatalog = map[string]ActionMetadata{
+	"terminal_create":               mutateAction("terminal_create", true, true),
 	"terminal_open":                 mutateAction("terminal_open", true, true),
 	"terminal_input":                mutateAction("terminal_input", true, false),
 	"terminal_resize":               mutateAction("terminal_resize", true, false),
@@ -558,6 +559,7 @@ var Capabilities = []string{
 	"agent_model_settings_v1",
 	"agent_launch_args_v1",
 	"agent_run_state_v1",
+	"terminal_create_v1",
 	"semantic_input",
 	"manual_terminal_input",
 	"secret_input",

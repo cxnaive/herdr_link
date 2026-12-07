@@ -32,6 +32,21 @@ class AgentManagementTest {
         assertEquals("论文调研", AgentManagement.renamePayload(" 论文调研 ").getString("name"))
         for (name in listOf("", "a\nb", "a\u001bb", "x".repeat(129))) assertThrows(IllegalArgumentException::class.java) { AgentManagement.renamePayload(name) }
     }
+    @Test fun terminalCreateAllowsOptionalLabelAndValidatesWorkspaceAndControls() {
+        val empty = AgentManagement.terminalCreatePayload(workspace("one"), "   ")
+        assertEquals("terminal_create", empty.getString("type"))
+        assertEquals("one", empty.getString("workspace_id"))
+        assertEquals("", empty.getString("label"))
+        val named = AgentManagement.terminalCreatePayload(workspace("two").put("cwd", "D:\\platform"), "  构建终端  ")
+        assertEquals("构建终端", named.getString("label"))
+        assertEquals("D:\\platform", named.getString("cwd"))
+        for (bad in listOf(workspace(""), workspace("cwd:/work"), workspace("one").put("server_session_id", "other"))) {
+            assertThrows(IllegalArgumentException::class.java) { AgentManagement.terminalCreatePayload(bad, "dev") }
+        }
+        for (label in listOf("a\nb", "a\u001bb", "x".repeat(129))) {
+            assertThrows(IllegalArgumentException::class.java) { AgentManagement.terminalCreatePayload(workspace("one"), label) }
+        }
+    }
     @Test fun emptyWorkspacesRemainVisibleAndSeparateAcrossComputersAndServers() {
         val rows = JSONArray().put(workspace("one")).put(workspace("one").put("server_session_id", "other")).put(workspace("two"))
         val groups = AgentPresentation.groups(emptyMap(), mapOf("a" to rows, "b" to rows))

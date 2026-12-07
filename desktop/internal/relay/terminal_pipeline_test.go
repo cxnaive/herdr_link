@@ -319,3 +319,100 @@ func TestTerminalSimulatedRoundTripLatency(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalSurvivesLargeOutputBurstWithoutDropping(t *testing.T) {
+	_, peer, terminal := terminalPair(t)
+	terminal.Start(nil)
+
+	const frames = 500 // far above the old fatal 32-frame channel cap
+	chunk := []byte("burst-line-0123456789\r\n")
+	want := bytes.Repeat(chunk, frames)
+	encoded := base64.StdEncoding.EncodeToString(chunk)
+
+	sent := make(chan error, 1)
+	go func() {
+		for i := 0; i < frames; i++ {
+			if err := peer.send(Message{
+				"type":      "terminal_output",
+				"stream_id": "stream",
+				"sequence":  i + 1,
+				"data":      encoded,
+			}); err != nil {
+				sent <- err
+				return
+			}
+		}
+		sent <- nil
+	}()
+
+	// Delay reader briefly so frames pile up in TerminalConn's bounded queue.
+	time.Sleep(40 * time.Millisecond)
+
+	got := make([]byte, len(want))
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := io.ReadFull(terminal, got)
+		readErr <- err
+	}()
+	waitResult(t, sent)
+	waitResult(t, readErr)
+	if !bytes.Equal(got, want) {
+		t.Fatal("burst output bytes corrupted or dropped")
+	}
+	if err := terminal.Err(); err != nil {
+		t.Fatalf("unexpected terminal error after burst: %v", err)
+	}
+}
+
+func TestTerminalUpdateAgentRefreshesTargetForSamePTYAndPreservesReason(t *testing.T) {
+	_, peer, terminal := terminalPair(t)
+	terminal.Start(nil)
+
+	updated := terminal.agent
+	updated.Generation = 9
+	updated.AgentSessionID = "session-new"
+	updated.BindingEpoch = 42
+	updated.Cwd = "/work/sub"
+	terminal.UpdateAgent(updated)
+
+	// Different TerminalID must be ignored.
+	other := updated
+	other.TerminalID = "other-term"
+	other.Generation = 99
+	terminal.UpdateAgent(other)
+
+	received := make(chan Message, 1)
+	go func() {
+		m, err := peer.read()
+		if err == nil {
+			received <- m
+			_ = peer.ack(m, true)
+		}
+	}()
+	if _, err := terminal.Write([]byte("ls\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-received:
+		target := Decode[Target](m["target"])
+		if target.Generation != 9 || target.AgentSessionID != "session-new" || target.BindingEpoch != 42 || target.TerminalID != "terminal" {
+			t.Fatalf("updated target not sent: %+v", target)
+		}
+		if Text(m, "cwd") != "/work/sub" {
+			t.Fatalf("updated cwd not sent: %q", Text(m, "cwd"))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("input was not sent")
+	}
+
+	if err := peer.send(Message{"type": "terminal_closed", "stream_id": "stream", "reason": "远端终端主动退出"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for terminal.Err() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if terminal.Err() == nil || terminal.Err().Error() != "远端终端主动退出" {
+		t.Fatalf("terminal.Err() = %v, want 远端终端主动退出", terminal.Err())
+	}
+}

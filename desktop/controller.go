@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -79,6 +81,7 @@ func (a *application) selectAgent(m *machine, agent relay.Agent) {
 			a.ensureFiles(m, chat)
 		}
 	}
+	a.maybeAutoOpenTerminal()
 }
 
 func (a *application) setMode(mode int) {
@@ -94,9 +97,29 @@ func (a *application) setMode(mode int) {
 		a.cancelHistoryLoad(chat, false)
 		chat.historyWork = nil
 		a.stopConversationUpdates(m, chat)
+		a.maybeAutoOpenTerminal()
 	} else if !chat.historyBookmark.Paused {
 		a.loadHistory(false)
 	}
+}
+
+func (a *application) maybeAutoOpenTerminal() {
+	if a.demo || a.win == nil || a.mode != 1 {
+		return
+	}
+	m, c := a.selected()
+	if m == nil || c == nil || m.opening || m.session == nil || !m.capabilities["desktop_terminal_v1"] || m.config.Auth.Role != "controller" {
+		return
+	}
+	tid := c.agent.TerminalIdentity()
+	if m.term != nil && m.termIdentity == tid {
+		return
+	}
+	if m.termManualDisconnect == tid || m.termAutoAttempted == tid {
+		return
+	}
+	m.termAutoAttempted = tid
+	a.openTerminal()
 }
 func (a *application) pair() {
 	if a.pairBusy || a.store == nil {
@@ -235,6 +258,7 @@ func (a *application) connect(m *machine) {
 					m.remote = nil
 				}
 				m.termState = "连接中断，请重新连接"
+				m.termAutoAttempted = ""
 			}
 		})
 		select {
@@ -279,27 +303,59 @@ func (a *application) event(m *machine, event relay.Message) {
 			}
 		}
 		a.applyFileAccess(m, event["filesystem_read"] == true, false)
+		a.maybeAutoOpenTerminal()
+	case "herdr_status":
+		if names, ok := event["capabilities"].([]any); ok {
+			m.capabilities = map[string]bool{}
+			for _, n := range names {
+				if s, ok := n.(string); ok {
+					m.capabilities[s] = true
+				}
+			}
+		}
+		a.maybeAutoOpenTerminal()
 	case "agents":
 		next := relay.ParseAgents(event["agents"])
 		a.notifyAgentChanges(m, next)
 		m.agents = next
 		slices.SortStableFunc(m.agents, func(x, y relay.Agent) int { return strings.Compare(x.WorkspaceID, y.WorkspaceID) })
-		if m.term != nil && !slices.ContainsFunc(m.agents, func(agent relay.Agent) bool { return agent.Identity() == m.termIdentity }) {
-			m.term.Close()
-			m.term = nil
-			if m.remote != nil {
-				m.remote.Close()
-				m.remote = nil
+		if m.term != nil || m.remote != nil {
+			idx := slices.IndexFunc(m.agents, func(agent relay.Agent) bool { return agent.TerminalIdentity() == m.termIdentity })
+			if idx >= 0 {
+				if m.remote != nil {
+					m.remote.UpdateAgent(m.agents[idx])
+				}
+			} else {
+				if m.term != nil {
+					m.term.Close()
+					m.term = nil
+				}
+				if m.remote != nil {
+					m.remote.Close()
+					m.remote = nil
+				}
+				m.termState = "终端身份已变化，请重新连接"
 			}
-			m.termState = "终端身份已变化，请重新连接"
 		}
 		a.applyTerminalBackgrounds(m)
+		if m.pendingSelectPane != "" {
+			if idx := slices.IndexFunc(m.agents, func(agent relay.Agent) bool { return agent.PaneID == m.pendingSelectPane }); idx >= 0 {
+				created := m.agents[idx]
+				m.pendingSelectPane = ""
+				m.termManualDisconnect = ""
+				m.termAutoAttempted = ""
+				a.selectAgent(m, created)
+				a.setMode(1)
+				a.maybeAutoOpenTerminal()
+			}
+		}
 		if selected, chat := a.selected(); selected == m && chat != nil && chat.agent.TerminalOnly {
 			a.setMode(1)
 		}
 		if a.selectedMachine == "" && len(m.agents) > 0 {
 			a.selectAgent(m, m.agents[0])
 		}
+		a.maybeAutoOpenTerminal()
 	case "agent_update":
 		// Read a complete inventory after incremental changes; never infer identity.
 		if m.session != nil {
@@ -372,7 +428,10 @@ func (a *application) openTerminal() {
 	if m == nil || c == nil || m.opening {
 		return
 	}
-	if m.term != nil && m.termIdentity == c.agent.Identity() {
+	identity := c.agent.TerminalIdentity()
+	m.termManualDisconnect = ""
+	m.termAutoAttempted = identity
+	if m.term != nil && m.termIdentity == identity {
 		return
 	}
 	if m.term != nil {
@@ -390,7 +449,7 @@ func (a *application) openTerminal() {
 			return
 		}
 		m.term = term
-		m.termIdentity = c.agent.Identity()
+		m.termIdentity = identity
 		m.termState = "本机终端 · 演示"
 		return
 	}
@@ -410,7 +469,7 @@ func (a *application) openTerminal() {
 	m.termState = "正在连接终端…"
 	remote := relay.NewTerminalConn(m.session, c.agent)
 	m.remote = remote
-	identity, epoch := c.agent.Identity(), m.epoch
+	epoch := m.epoch
 	go func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
@@ -438,7 +497,11 @@ func (a *application) openTerminal() {
 						}
 						m.term = nil
 						m.remote = nil
-						m.termState = "终端已断开，可重新连接"
+						if reason := remote.Err(); reason != nil && !errors.Is(reason, io.EOF) {
+							m.termState = "终端已断开：" + reason.Error()
+						} else {
+							m.termState = "终端已断开，可重新连接"
+						}
 					}
 				})
 			}

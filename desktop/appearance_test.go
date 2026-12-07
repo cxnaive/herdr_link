@@ -190,7 +190,7 @@ func TestTerminalThemeSwitchKeepsSessionAndPreview(t *testing.T) {
 	a.mode = 1
 	term := appearanceTerminal(t, a, "codex")
 	m.term = term
-	m.termIdentity = m.agents[0].Identity()
+	m.termIdentity = m.agents[0].TerminalIdentity()
 	m.termState = "终端已连接"
 	tt := ui.NewTester(a.view, 1280, 840)
 	term.Feed([]byte("\x1b[?25l 训练评估\r\n\r\n\x1b[38;2;255;223;159m### COTR：稳定推进\x1b[0m\r\n\r\n 训练进度  \x1b[38;2;255;128;170m100%\x1b[0m\r\n 文件位置  \x1b[38;2;160;220;160m/mnt/workspace/report.md\x1b[0m\r\n\r\n\x1b[48;2;38;38;38m\x1b[38;2;0;0;0m ❯ Ask Codex to do anything                         \x1b[0m\r\n"))
@@ -234,7 +234,7 @@ func TestSoftBackgroundRecolorsExistingCellsWithoutChangingTerminalState(t *test
 	a.appearance = appearanceSettings{Application: "light", Terminal: "light"}
 	term := appearanceTerminal(t, a, "codex")
 	m.term = term
-	m.termIdentity = m.agents[0].Identity()
+	m.termIdentity = m.agents[0].TerminalIdentity()
 	tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill() }, 600, 240)
 	// Include a long erased area: Ghostty stores blank-cell backgrounds outside
 	// the style table, so testing only letters misses most of the black rectangle.
@@ -308,7 +308,7 @@ func TestSoftBackgroundLeavesOtherAgentsUnchanged(t *testing.T) {
 			// Keep a different Codex selected while this terminal stays attached.
 			a.selectedAgent = m.agents[1].PaneID
 			term := appearanceTerminal(t, a, kind)
-			m.term, m.termIdentity = term, m.agents[0].Identity()
+			m.term, m.termIdentity = term, m.agents[0].TerminalIdentity()
 			tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill() }, 600, 240)
 			term.Feed([]byte("\x1b[?25l\x1b[48;2;38;38;38m background \x1b[K\x1b[0m"))
 			tt.Frame()
@@ -332,7 +332,7 @@ func TestSoftBackgroundTracksAttachedAgentKind(t *testing.T) {
 	a.demo = false
 	a.appearance = appearanceSettings{Application: "light", Terminal: "light"}
 	term := appearanceTerminal(t, a, "codex")
-	m.term, m.termIdentity = term, m.agents[0].Identity()
+	m.term, m.termIdentity = term, m.agents[0].TerminalIdentity()
 	tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill() }, 600, 240)
 	term.Feed([]byte("\x1b[?25l\x1b[48;2;38;38;38m background \x1b[K\x1b[0m"))
 	tt.Frame()
@@ -359,7 +359,7 @@ func TestSoftBackgroundTracksAttachedAgentKind(t *testing.T) {
 	if pixelsOf(tt.Image(), ui.RGB(38, 38, 38)) < 1000 {
 		t.Fatal("unknown terminal identity was softened")
 	}
-	m.termIdentity = m.agents[0].Identity()
+	m.termIdentity = m.agents[0].TerminalIdentity()
 	a.demo = true
 	a.applyTerminalAppearance()
 	tt.Frame()
@@ -427,7 +427,7 @@ func TestSharedPaletteControlsPersistWithoutReplacingSessionOrDraft(t *testing.T
 	a, m, chat := managementFixture(t)
 	a.demo = false
 	term := appearanceTerminal(t, a, "codex")
-	m.term, m.termIdentity = term, m.agents[0].Identity()
+	m.term, m.termIdentity = term, m.agents[0].TerminalIdentity()
 	term.Feed([]byte("\x1b[?25l\x1b[31mred ANSI\x1b[0m retained terminal"))
 	original := term.Text()
 	session, target := m.session, chat.agent.Target

@@ -426,6 +426,55 @@ func validateExactPaneTarget(state *coordinator.State, inbound protocol.Inbound,
 	return nil
 }
 
+func isActiveDesktopTerminalStreamOp(inbound protocol.Inbound) bool {
+	if inbound.StreamID == "" {
+		return false
+	}
+	switch inbound.Type {
+	case "terminal_input", "terminal_resize", "terminal_scroll":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateTerminalStreamTarget validates that an already-attached native
+// terminal stream still points to the same live (server_session_id, pane_id,
+// terminal_id) PTY without breaking when the agent inside that terminal starts,
+// stops, changes cwd, or rotates its conversation session / binding epoch.
+func validateTerminalStreamTarget(state *coordinator.State, inbound protocol.Inbound, authenticated bool) *protocol.ApiError {
+	target := inbound.Target
+	if inbound.PaneID == "" {
+		return nil
+	}
+	if target == nil {
+		if !authenticated {
+			return nil
+		}
+		apiErr := protocol.NewApiError(protocol.ErrorInvalidRequest, map[string]any{"field": "target"})
+		return &apiErr
+	}
+	if target.PaneID != inbound.PaneID {
+		apiErr := protocol.NewApiError(protocol.ErrorInvalidRequest, map[string]any{"field": "target.pane_id"})
+		return &apiErr
+	}
+	agent, ok := state.Agent(inbound.PaneID)
+	if !ok {
+		apiErr := protocol.NewApiError(protocol.ErrorInvalidRequest, map[string]any{"field": "target"})
+		return &apiErr
+	}
+	serverSessionID := agent.ServerSessionID
+	if serverSessionID == "" {
+		serverSessionID = "primary"
+	}
+	if target.ServerSessionID != serverSessionID ||
+		target.TerminalID == "" || target.TerminalID != agent.TerminalID {
+		apiErr := protocol.NewApiError(protocol.ErrorInvalidRequest, map[string]any{"field": "target"})
+		return &apiErr
+	}
+	return nil
+}
+
 func deviceCredentialID(store *deviceauth.Store, deviceID string) (string, bool) {
 	if store == nil || strings.TrimSpace(deviceID) == "" {
 		return "", false
@@ -741,15 +790,24 @@ func (s *Server) Run(ctx context.Context) error {
 			return
 		}
 		_, authenticated := client.Identity()
-		if targetErr := validateExactPaneTarget(s.state, inbound, authenticated); targetErr != nil {
-			admitted()
-			s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, *targetErr))
-			return
-		}
-		if !s.codexInteractionCurrent(client.Context(), inbound, scope.Action) {
-			admitted()
-			s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, protocol.NewApiError("agent_identity_unavailable", nil)))
-			return
+		activeTerminalStream := isActiveDesktopTerminalStreamOp(inbound)
+		if activeTerminalStream {
+			if targetErr := validateTerminalStreamTarget(s.state, inbound, authenticated); targetErr != nil {
+				admitted()
+				s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, *targetErr))
+				return
+			}
+		} else {
+			if targetErr := validateExactPaneTarget(s.state, inbound, authenticated); targetErr != nil {
+				admitted()
+				s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, *targetErr))
+				return
+			}
+			if !s.codexInteractionCurrent(client.Context(), inbound, scope.Action) {
+				admitted()
+				s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, protocol.NewApiError("agent_identity_unavailable", nil)))
+				return
+			}
 		}
 		action := scope.Action.Operation
 		coordinated := scope.Action.Coordinated
@@ -768,11 +826,17 @@ func (s *Server) Run(ctx context.Context) error {
 			if s.authorizeDeviceAction(client, scope.Action, inbound.DeviceID) != nil {
 				return errors.New("device is no longer authorized")
 			}
-			if validateExactPaneTarget(s.state, inbound, authenticated) != nil {
-				return coordinator.ErrPaneReplaced
-			}
-			if !s.codexInteractionCurrent(client.Context(), inbound, scope.Action) {
-				return coordinator.ErrPaneReplaced
+			if activeTerminalStream {
+				if validateTerminalStreamTarget(s.state, inbound, authenticated) != nil {
+					return coordinator.ErrPaneReplaced
+				}
+			} else {
+				if validateExactPaneTarget(s.state, inbound, authenticated) != nil {
+					return coordinator.ErrPaneReplaced
+				}
+				if !s.codexInteractionCurrent(client.Context(), inbound, scope.Action) {
+					return coordinator.ErrPaneReplaced
+				}
 			}
 			return nil
 		})
@@ -987,7 +1051,7 @@ func (s *Server) Run(ctx context.Context) error {
 		case "upload_cancel":
 			s.handleUploadCancel(client, inbound.RequestID, msg)
 		case "workspace_create", "workspace_rename", "workspace_reorder", "workspace_close",
-			"worktree_list", "worktree_create", "worktree_open", "worktree_remove":
+			"worktree_list", "worktree_create", "worktree_open", "worktree_remove", "terminal_create":
 			// The dispatcher signals admitted() as soon as it holds the
 			// topology ordering lock; the Herdr command itself must not
 			// block the hub's global ordered ingress.
@@ -995,6 +1059,8 @@ func (s *Server) Run(ctx context.Context) error {
 				switch action {
 				case "workspace_create":
 					return s.dispatcher.HandleWorkspaceCreate(handlerCtx, inbound.RequestID, inbound.Cwd, inbound.Label)
+				case "terminal_create":
+					return s.dispatcher.HandleTerminalCreate(handlerCtx, inbound.RequestID, inbound.WorkspaceID, inbound.Cwd, inbound.Label)
 				case "workspace_rename":
 					return s.dispatcher.HandleWorkspaceRename(handlerCtx, inbound.RequestID, inbound.WorkspaceID, inbound.Label)
 				case "workspace_reorder":

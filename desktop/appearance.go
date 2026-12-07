@@ -108,7 +108,7 @@ func (a *application) applyTerminalBackgrounds(m *machine) {
 	// which may differ from the Agent currently selected in the sidebar.
 	if !a.demo {
 		for _, agent := range m.agents {
-			if agent.Identity() == m.termIdentity {
+			if agent.TerminalIdentity() == m.termIdentity {
 				agentKind = agent.Agent
 				break
 			}

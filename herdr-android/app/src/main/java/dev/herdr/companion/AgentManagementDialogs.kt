@@ -74,6 +74,25 @@ object AgentManagementDialogs {
             }
         } }; dialog.show(); return dialog
     }
+    fun createTerminal(context: Context, workspace: JSONObject, submit: (JSONObject, ManagementReply) -> Unit): AlertDialog {
+        val body = body(context)
+        body.addView(text(context, "工作空间：${workspace.optString("label")} [${workspace.optString("workspace_id")}]\n${workspace.optString("cwd")}"))
+        val label = input(context, "终端名称（可留空，默认：终端）").apply { contentDescription = "终端名称" }
+        body.addView(label)
+        val status = text(context, "只会在上述工作空间新建纯终端 Tab，不启动 Agent，不改变现有会话。"); body.addView(status)
+        val dialog = AlertDialog.Builder(context).setTitle("在此工作空间新建终端").setView(ScrollView(context).apply { addView(body) }).setPositiveButton("创建", null).setNegativeButton("取消", null).create()
+        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) return@setOnClickListener
+            val payload = try { AgentManagement.terminalCreatePayload(workspace, label.text.toString()) }
+                catch (e: IllegalArgumentException) { status.text = e.message; return@setOnClickListener }
+            label.isEnabled = false; dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "关闭"
+            val create = dialog.getButton(AlertDialog.BUTTON_POSITIVE); create.isEnabled = false; status.text = "正在创建终端，请勿重复提交…"
+            submit(payload) { data, error -> if (!dialog.isShowing) return@submit
+                if (error == null && !AgentManagement.unknown(data, null)) dialog.dismiss()
+                else { status.text = error ?: "创建结果未确认，请刷新工作空间核对后再操作。"; create.isEnabled = !AgentManagement.unknown(data, error); label.isEnabled = create.isEnabled }
+            }
+        } }; dialog.show(); return dialog
+    }
     fun settings(context: Context, writable: Boolean, read: (ManagementReply) -> Unit, write: (JSONObject, ManagementReply) -> Unit): AlertDialog {
         val body = body(context)
         body.addView(text(context, "仅影响此 Codex 会话的后续轮次，不中断当前任务，不修改全局默认设置。"))

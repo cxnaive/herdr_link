@@ -47,6 +47,7 @@ class AgentManagementUiTest {
         val container = FrameLayout(activity); activity.setContentView(container); ui.attach(container)
         fun event(message: JSONObject) = ui.onEvent(JSONObject().put("type", "message").put("relayId", "computer").put("message", message))
         event(JSONObject().put("type", "push_config").put("protocol", 3).put("inventory", JSONObject().put("state", "ready"))
+            .put("capabilities", JSONArray().put("terminal_create_v1"))
             .put("agent_profiles", JSONArray().put(JSONObject().put("id", "codex").put("label", "Codex"))))
         event(JSONObject().put("type", "workspaces").put("workspaces", JSONArray()
             .put(JSONObject().put("workspace_id", "ws-1").put("cwd", "/work/paper").put("label", "论文项目").put("number", 1))
@@ -57,6 +58,10 @@ class AgentManagementUiTest {
         assertTrue(add.isEnabled); add.performClick(); idle()
         val launch = ShadowAlertDialog.getLatestAlertDialog()
         assertTrue(views(launch.window!!.decorView).filterIsInstance<TextView>().any { it.text.contains("ws-empty") }); launch.dismiss()
+        val addTerminal = views(container).single { it.contentDescription?.toString() == "在 空工作空间 新建终端" }
+        assertTrue(addTerminal.isEnabled); addTerminal.performClick(); idle()
+        val terminalDialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(views(terminalDialog.window!!.decorView).filterIsInstance<TextView>().any { it.text.contains("ws-empty") }); terminalDialog.dismiss()
         views(container).single { it.contentDescription?.toString() == "管理 writer-1" }.performClick(); idle()
         val menu = ShadowAlertDialog.getLatestAlertDialog(); assertEquals("重命名 Agent", menu.listView.adapter.getItem(0))
         shadowOf(menu).clickOnItem(0); idle()
@@ -117,5 +122,22 @@ class AgentManagementUiTest {
         idle(); dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); assertEquals(1, count)
         assertFalse(views(dialog.window!!.decorView).filterIsInstance<TextView>().any { it.text.toString().contains("已确认，下一轮生效") }); assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled)
         dialog.dismiss(); controller.pause().stop().destroy()
+    }
+    @Test fun createTerminalDialogSubmitsOptionalLabelAndWaitsForAcknowledgement() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup(); val activity = controller.get()
+        val ws = JSONObject().put("workspace_id", "workspace-two").put("cwd", "/work/shared").put("label", "论文项目")
+        var payload: JSONObject? = null; var reply: ManagementReply? = null
+        val dialog = AgentManagementDialogs.createTerminal(activity, ws) { value, done -> payload = value; reply = done }; idle()
+        val input = views(dialog.window!!.decorView).filterIsInstance<EditText>().single()
+        input.setText("  build-shell  ")
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertEquals("terminal_create", payload!!.getString("type"))
+        assertEquals("workspace-two", payload!!.getString("workspace_id"))
+        assertEquals("build-shell", payload!!.getString("label"))
+        assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled)
+        assertFalse(input.isEnabled)
+        reply!!(JSONObject().put("pane_id", "w1:p9"), null)
+        assertFalse(dialog.isShowing)
+        controller.pause().stop().destroy()
     }
 }

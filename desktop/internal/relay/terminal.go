@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -9,39 +10,85 @@ import (
 	"time"
 )
 
+const (
+	maxTerminalQueueItems = 2048
+	maxTerminalQueueBytes = 4 * 1024 * 1024
+)
+
+type queuedTerminalEvent struct {
+	msg  Message
+	size int
+}
+
 // TerminalConn is the native terminal's transport. It never starts a local shell.
 // Event delivery is bounded; an overloaded or interrupted stream fails closed.
 type TerminalConn struct {
-	session   *Session
-	agent     Agent
-	id        string
-	mu        sync.Mutex
-	stateMu   sync.Mutex
-	sequence  uint64
-	inflight  chan struct{}
-	reader    *io.PipeReader
-	writer    *io.PipeWriter
-	events    chan Message
-	done      chan struct{}
-	once      sync.Once
-	closeOnce sync.Once
-	geometry  func(int, int)
-	consume   sync.Once
-	life      context.Context
-	cancel    context.CancelFunc
+	session    *Session
+	agent      Agent
+	id         string
+	mu         sync.Mutex
+	stateMu    sync.Mutex
+	sequence   uint64
+	inflight   chan struct{}
+	reader     *io.PipeReader
+	writer     *io.PipeWriter
+	qMu        sync.Mutex
+	qCond      *sync.Cond
+	queue      []queuedTerminalEvent
+	queueBytes int
+	qClosed    bool
+	done       chan struct{}
+	err        error
+	once       sync.Once
+	closeOnce  sync.Once
+	geometry   func(int, int)
+	consume    sync.Once
+	life       context.Context
+	cancel     context.CancelFunc
 }
 
 func NewTerminalConn(s *Session, a Agent) *TerminalConn {
 	r, w := io.Pipe()
 	life, cancel := context.WithCancel(context.Background())
-	return &TerminalConn{session: s, agent: a, reader: r, writer: w, events: make(chan Message, 32), inflight: make(chan struct{}, 32), done: make(chan struct{}), life: life, cancel: cancel}
+	tc := &TerminalConn{
+		session:  s,
+		agent:    a,
+		reader:   r,
+		writer:   w,
+		inflight: make(chan struct{}, 32),
+		done:     make(chan struct{}),
+		life:     life,
+		cancel:   cancel,
+	}
+	tc.qCond = sync.NewCond(&tc.qMu)
+	return tc
 }
+
+// UpdateAgent refreshes the cached Agent metadata (such as Generation,
+// AgentSessionID, BindingEpoch, Cwd) while staying attached to the same PTY.
+func (t *TerminalConn) UpdateAgent(a Agent) {
+	t.stateMu.Lock()
+	if t.agent.TerminalIdentity() == a.TerminalIdentity() {
+		t.agent = a
+	}
+	t.stateMu.Unlock()
+}
+
+// Err returns the reason the terminal stream closed, if any.
+func (t *TerminalConn) Err() error {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	return t.err
+}
+
 func (t *TerminalConn) Open(ctx context.Context) error {
 	if err := t.session.attachTerminal(t); err != nil {
 		t.shutdown(err)
 		return err
 	}
+	t.stateMu.Lock()
 	m := t.agent.Request("terminal_open")
+	t.stateMu.Unlock()
 	m["columns"] = 100
 	m["rows"] = 30
 	reply, err := t.session.Request(ctx, m)
@@ -69,38 +116,83 @@ func (t *TerminalConn) Start(geometry func(int, int)) {
 	t.stateMu.Lock()
 	t.geometry = geometry
 	t.stateMu.Unlock()
-	t.consume.Do(func() { go t.readEvents() })
+	t.consume.Do(func() {
+		go func() {
+			select {
+			case <-t.session.Done():
+				t.shutdown(errors.New("Relay 连接中断"))
+			case <-t.done:
+			}
+		}()
+		go t.readEvents()
+	})
 }
 func (t *TerminalConn) Accept(m Message) {
-	select {
-	case <-t.done:
+	size := len(Text(m, "data")) + 64
+	t.qMu.Lock()
+	if t.qClosed {
+		t.qMu.Unlock()
 		return
-	default:
 	}
-	select {
-	case t.events <- m:
-	default:
+	if len(t.queue) >= maxTerminalQueueItems || t.queueBytes+size > maxTerminalQueueBytes {
+		t.qMu.Unlock()
 		t.shutdown(errors.New("终端输出超过缓冲上限，请重新连接"))
+		return
 	}
+	t.queue = append(t.queue, queuedTerminalEvent{msg: m, size: size})
+	t.queueBytes += size
+	t.qCond.Signal()
+	t.qMu.Unlock()
+}
+func (t *TerminalConn) popEvents() ([]queuedTerminalEvent, bool) {
+	t.qMu.Lock()
+	defer t.qMu.Unlock()
+	for len(t.queue) == 0 && !t.qClosed {
+		t.qCond.Wait()
+	}
+	if len(t.queue) == 0 {
+		return nil, false
+	}
+	batch := t.queue
+	t.queue = nil
+	t.queueBytes = 0
+	return batch, true
 }
 func (t *TerminalConn) readEvents() {
 	expected := int64(1)
+	var coalesced bytes.Buffer
+	flush := func() bool {
+		if coalesced.Len() == 0 {
+			return true
+		}
+		_, err := t.writer.Write(coalesced.Bytes())
+		coalesced.Reset()
+		if err != nil {
+			t.shutdown(err)
+			return false
+		}
+		return true
+	}
 	for {
-		select {
-		case <-t.done:
+		batch, ok := t.popEvents()
+		if !ok {
 			return
-		case <-t.session.Done():
-			t.shutdown(errors.New("Relay 连接中断"))
-			return
-		case m := <-t.events:
-			t.stateMu.Lock()
-			id, geometry := t.id, t.geometry
-			t.stateMu.Unlock()
+		}
+		t.stateMu.Lock()
+		id, geometry := t.id, t.geometry
+		t.stateMu.Unlock()
+		for _, item := range batch {
+			m := item.msg
 			if Text(m, "stream_id") != id {
 				continue
 			}
 			if Text(m, "type") == "terminal_closed" {
-				t.shutdown(errors.New("远程终端已断开"))
+				flush()
+				reason := Text(m, "reason")
+				if reason == "" {
+					reason = "远程终端已断开"
+				}
+				t.shutdown(errors.New(reason))
 				return
 			}
 			if Number(m, "sequence") != expected {
@@ -119,12 +211,15 @@ func (t *TerminalConn) readEvents() {
 				return
 			}
 			if cols > 0 && rows > 0 && geometry != nil {
+				if !flush() {
+					return
+				}
 				geometry(cols, rows)
 			}
-			if _, err = t.writer.Write(data); err != nil {
-				t.shutdown(err)
-				return
-			}
+			coalesced.Write(data)
+		}
+		if !flush() {
+			return
 		}
 	}
 }
@@ -161,8 +256,8 @@ func (t *TerminalConn) operation(action string, fields Message) error {
 		return io.ErrClosedPipe
 	default:
 	}
-	m := t.agent.Request(action)
 	t.stateMu.Lock()
+	m := t.agent.Request(action)
 	m["stream_id"] = t.id
 	t.stateMu.Unlock()
 	m["terminal_sequence"] = t.sequence + 1
@@ -189,14 +284,21 @@ func (t *TerminalConn) operation(action string, fields Message) error {
 }
 func (t *TerminalConn) shutdown(err error) {
 	t.once.Do(func() {
+		t.stateMu.Lock()
+		t.err = err
+		id := t.id
+		t.stateMu.Unlock()
 		t.cancel()
 		t.session.detachTerminal(t)
 		close(t.done)
+		t.qMu.Lock()
+		t.qClosed = true
+		t.queue = nil
+		t.queueBytes = 0
+		t.qCond.Broadcast()
+		t.qMu.Unlock()
 		t.reader.CloseWithError(err)
 		t.writer.CloseWithError(err)
-		t.stateMu.Lock()
-		id := t.id
-		t.stateMu.Unlock()
 		if id != "" {
 			t.closeRemote(id)
 		}
@@ -211,7 +313,9 @@ func (t *TerminalConn) closeRemote(id string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			t.stateMu.Lock()
 			m := t.agent.Request("terminal_close")
+			t.stateMu.Unlock()
 			m["stream_id"] = id
 			_, _ = t.session.Request(ctx, m)
 		}()

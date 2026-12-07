@@ -394,6 +394,24 @@ func (h *Hub) Send(client *ClientConn, message any) bool {
 	return true
 }
 
+// SendBackpressured enqueues a streaming message while waiting for outbound
+// headroom instead of evicting the client connection on bursts.
+func (h *Hub) SendBackpressured(ctx context.Context, client *ClientConn, message any) bool {
+	if client == nil {
+		return false
+	}
+	data, kind, _, err := encodeMessage(message)
+	if err != nil {
+		return false
+	}
+	if !client.buf.PushWait(ctx, data, kind, 16, 512*1024) {
+		return false
+	}
+	observeAtomicMax(&h.outboundHighWaterItem, uint64(client.buf.Len()))
+	observeAtomicMax(&h.outboundHighWaterByte, uint64(client.buf.Bytes()))
+	return true
+}
+
 func (h *Hub) SendByID(clientID string, message any) bool {
 	h.mu.RLock()
 	client := h.clients[clientID]

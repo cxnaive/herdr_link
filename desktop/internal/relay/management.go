@@ -95,6 +95,19 @@ func LaunchPayload(w Workspace, profile, name, prompt, extra string, argsSupport
 	return p, nil
 }
 
+func TerminalCreatePayload(w Workspace, label string) (Message, error) {
+	if w.ServerSessionID != "primary" || w.ID == "" || strings.HasPrefix(w.ID, "cwd:") || !RemoteDirectoryPath(w.Cwd) {
+		return nil, errors.New("项目身份或目录已变化，请刷新列表")
+	}
+	label = strings.TrimSpace(label)
+	if label != "" {
+		if utf8.RuneCountInString(label) > 128 || strings.ContainsFunc(label, unicode.IsControl) {
+			return nil, errors.New("名称须为 1–128 字，不能包含换行或控制字符")
+		}
+	}
+	return Message{"type": "terminal_create", "server_session_id": w.ServerSessionID, "workspace_id": w.ID, "cwd": w.Cwd, "label": label}, nil
+}
+
 // ParseLaunchArgs parses argv data only. Shell expansion is never performed.
 func ParseLaunchArgs(line string) ([]string, error) {
 	if len(line) > 16384 || strings.ContainsFunc(line, func(r rune) bool { return unicode.IsControl(r) && r != '\t' }) {

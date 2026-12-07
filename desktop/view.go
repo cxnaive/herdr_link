@@ -277,6 +277,7 @@ func (a *application) terminalView(c *ui.Context, m *machine, chat *conversation
 			}
 		}
 		if m.term != nil && ui.Button(c, "断开终端").Clicked() {
+			m.termManualDisconnect = m.termIdentity
 			m.term.Close()
 			m.term = nil
 			if m.remote != nil {
@@ -286,7 +287,7 @@ func (a *application) terminalView(c *ui.Context, m *machine, chat *conversation
 			m.termState = "已断开，远端 Agent 继续运行"
 		}
 	})
-	if m.term != nil && m.termIdentity == chat.agent.Identity() {
+	if m.term != nil && m.termIdentity == chat.agent.TerminalIdentity() {
 		if chat.terminalSearchOpen {
 			ui.Row(c).Padding(6, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				before := chat.terminalSearch

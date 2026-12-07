@@ -183,8 +183,13 @@ func (a *application) sidebarView(c *ui.Context) {
 										closed = a.collapsed[g.key]
 									}
 								})
-								if g.workspace.ID != "" && ui.Button(gc, "＋").Label("在 "+g.title+" 新建 Agent").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || len(m.profiles) == 0).Clicked() {
-									a.openLaunch(m, g.workspace)
+								if g.workspace.ID != "" {
+									if ui.Button(gc, ">_").Label("在 " + g.title + " 新建终端").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || !m.capabilities["terminal_create_v1"]).Clicked() {
+										a.openProject(m, g.workspace, "terminal_create")
+									}
+									if ui.Button(gc, "＋").Label("在 " + g.title + " 新建 Agent").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || len(m.profiles) == 0).Clicked() {
+										a.openLaunch(m, g.workspace)
+									}
 								}
 							})
 							if closed {

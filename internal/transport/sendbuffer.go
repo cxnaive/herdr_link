@@ -1,12 +1,13 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 )
 
 const (
-	clientOutboundMaxItems = 64
+	clientOutboundMaxItems = 256
 	// MaxOutboundMessageBytes is the largest plaintext message a client send
 	// buffer can admit. Producers must keep one serialized message within this
 	// bound; the buffer cannot split a message across frames.
@@ -23,6 +24,7 @@ type bufferedMessage struct {
 type sendBuffer struct {
 	mu       sync.Mutex
 	ready    *sync.Cond
+	space    *sync.Cond
 	items    []bufferedMessage
 	bytes    int
 	maxItems int
@@ -41,6 +43,7 @@ const (
 func newSendBuffer(maxItems, maxBytes int) *sendBuffer {
 	buffer := &sendBuffer{maxItems: maxItems, maxBytes: maxBytes}
 	buffer.ready = sync.NewCond(&buffer.mu)
+	buffer.space = sync.NewCond(&buffer.mu)
 	return buffer
 }
 
@@ -86,6 +89,44 @@ func (b *sendBuffer) pushTyped(data []byte, kind string, replaceable bool) pushR
 	return pushQueued
 }
 
+// PushWait blocks until the buffer has room below the reserved control-message
+// headroom (reserveItems, reserveBytes), the buffer closes, or ctx is done.
+// This lets high-volume streams apply backpressure instead of evicting the
+// client WebSocket or starving command responses.
+func (b *sendBuffer) PushWait(ctx context.Context, data []byte, kind string, reserveItems, reserveBytes int) bool {
+	if len(data) > b.maxBytes {
+		return false
+	}
+	stop := context.AfterFunc(ctx, func() {
+		b.mu.Lock()
+		b.space.Broadcast()
+		b.mu.Unlock()
+	})
+	defer stop()
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maxItems := b.maxItems - reserveItems
+	if maxItems < 1 {
+		maxItems = 1
+	}
+	maxBytes := b.maxBytes - reserveBytes
+	if maxBytes < len(data) {
+		maxBytes = b.maxBytes
+	}
+	for !b.closed && ctx.Err() == nil && (len(b.items) >= maxItems || b.bytes+len(data) > maxBytes) {
+		b.space.Wait()
+	}
+	if b.closed || ctx.Err() != nil {
+		return false
+	}
+	copyData := append([]byte(nil), data...)
+	b.items = append(b.items, bufferedMessage{data: copyData, messageType: kind, replaceable: false})
+	b.bytes += len(copyData)
+	b.ready.Signal()
+	return true
+}
+
 func (b *sendBuffer) Pop() ([]byte, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -100,6 +141,7 @@ func (b *sendBuffer) Pop() ([]byte, bool) {
 	b.items[len(b.items)-1] = bufferedMessage{}
 	b.items = b.items[:len(b.items)-1]
 	b.bytes -= len(item.data)
+	b.space.Broadcast()
 	return item.data, true
 }
 
@@ -108,6 +150,7 @@ func (b *sendBuffer) Close() {
 	if !b.closed {
 		b.closed = true
 		b.ready.Broadcast()
+		b.space.Broadcast()
 	}
 	b.mu.Unlock()
 }

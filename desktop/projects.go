@@ -22,8 +22,11 @@ type projectDialog struct {
 }
 
 func (a *application) openProject(m *machine, w relay.Workspace, kind string) {
-	titles := map[string]string{"computer_rename": "电脑名称", "computer_remove": "移除电脑", "workspace_create": "添加项目", "workspace_rename": "重命名项目", "workspace_close": "关闭项目", "workspace_reorder": "项目排序", "worktree_list": "Git Worktree", "worktree_create": "创建 Worktree", "worktree_remove": "移除 Worktree", "worktree_open": "打开 Worktree"}
+	titles := map[string]string{"computer_rename": "电脑名称", "computer_remove": "移除电脑", "workspace_create": "添加项目", "terminal_create": "新建终端", "workspace_rename": "重命名项目", "workspace_close": "关闭项目", "workspace_reorder": "项目排序", "worktree_list": "Git Worktree", "worktree_create": "创建 Worktree", "worktree_remove": "移除 Worktree", "worktree_open": "打开 Worktree"}
 	d := &projectDialog{kind: kind, title: titles[kind], machine: m, workspace: w, epoch: m.epoch, name: w.Label, path: w.Cwd}
+	if kind == "terminal_create" {
+		d.name = ""
+	}
 	if kind == "computer_rename" {
 		d.name = m.config.Name
 	}
@@ -81,6 +84,9 @@ func (a *application) computerMenu(menu *ui.Menu, m *machine) {
 func (a *application) projectMenu(menu *ui.Menu, m *machine, w relay.Workspace) {
 	if menu.Item("新建 Agent…").Disabled(!managementReady(m) || w.ServerSessionID != "primary" || len(m.profiles) == 0).Chosen() {
 		a.openLaunch(m, w)
+	}
+	if menu.Item("新建终端…").Disabled(!managementReady(m) || w.ServerSessionID != "primary" || !m.capabilities["terminal_create_v1"]).Chosen() {
+		a.openProject(m, w, "terminal_create")
 	}
 	menu.Separator()
 	for _, item := range []struct{ kind, label string }{{"workspace_rename", "重命名项目…"}, {"workspace_reorder", "调整项目顺序…"}, {"worktree_list", "查看 Worktree…"}, {"worktree_create", "创建 Worktree…"}, {"workspace_close", "关闭项目…"}, {"worktree_remove", "移除 Worktree…"}} {
@@ -177,6 +183,17 @@ func (a *application) submitProject(d *projectDialog) {
 		req["workspace_id"] = d.workspace.ID
 	}
 	switch d.kind {
+	case "terminal_create":
+		if !m.capabilities["terminal_create_v1"] {
+			d.message = "请先升级此电脑上的 Relay 后再新建终端"
+			return
+		}
+		payload, err := relay.TerminalCreatePayload(d.workspace, d.name)
+		if err != nil {
+			d.message = err.Error()
+			return
+		}
+		req = payload
 	case "workspace_create", "workspace_rename":
 		value, err := relay.RenamePayload(d.name)
 		if err != nil {
@@ -214,12 +231,26 @@ func (a *application) submitProject(d *projectDialog) {
 	}
 	d.busy = true
 	d.message = ""
-	a.writeOperation(m, req, groupKey("project", m.config.ID, d.workspace.ID), 80*time.Second, func(_ relay.Message, err error) {
+	a.writeOperation(m, req, groupKey("project", m.config.ID, d.workspace.ID), 80*time.Second, func(data relay.Message, err error) {
 		d.busy = false
 		if err != nil {
 			d.message = err.Error()
 		} else {
 			a.status = d.title + "已完成"
+			if d.kind == "terminal_create" {
+				if paneID := relay.Text(data, "pane_id"); paneID != "" {
+					m.pendingSelectPane = paneID
+					if idx := slices.IndexFunc(m.agents, func(agent relay.Agent) bool { return agent.PaneID == paneID }); idx >= 0 {
+						created := m.agents[idx]
+						m.pendingSelectPane = ""
+						m.termManualDisconnect = ""
+						m.termAutoAttempted = ""
+						a.selectAgent(m, created)
+						a.setMode(1)
+						a.maybeAutoOpenTerminal()
+					}
+				}
+			}
 			if a.projectDialog == d {
 				a.projectDialog = nil
 			}
@@ -306,6 +337,9 @@ func (a *application) projectView(c *ui.Context) {
 		case "workspace_create":
 			labeledInput(c, "项目名称", &d.name, "")
 			labeledInput(c, "远端目录", &d.path, "/home/user/project")
+		case "terminal_create":
+			ui.Text(c, "目标项目："+d.workspace.Label+"\n目录："+d.workspace.Cwd).FontSize(12).TextColor(c.Theme().TextMuted)
+			labeledInput(c, "终端名称（可选）", &d.name, "默认：终端")
 		case "workspace_reorder":
 			labeledInput(c, "目标序号", &d.name, "从 1 开始")
 		case "computer_remove":

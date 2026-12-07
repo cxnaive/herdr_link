@@ -89,6 +89,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     private var reviewer: DocumentReviewer? = null
     private var search = ""
     private var pendingActivityRelay: String? = null
+    private var pendingTerminalOpen: Pair<String, String>? = null
     private var speech: android.speech.tts.TextToSpeech? = null
     private var transientToast: Toast? = null
     private var conversation = ConversationState()
@@ -188,6 +189,15 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             "activity_history" -> if (pendingActivityRelay == id) { pendingActivityRelay = null; showText("活动记录", value.optJSONArray("activities")?.toString(2).orEmpty()) }
             "agents", "blocked", "agent_update", "agent_removed" -> {
                 if (!active) return
+                pendingTerminalOpen?.takeIf { it.first == id }?.let { (_, paneId) ->
+                    val rows = inventory()[id] ?: JSONArray()
+                    val created = (0 until rows.length()).map { rows.getJSONObject(it) }.find { it.optString("pane_id") == paneId }
+                    if (created != null) {
+                        pendingTerminalOpen = null
+                        open(id, created)
+                        return
+                    }
+                }
                 if (selected == null) renderList() else if (id == relay) {
                     val captured = selected!!
                     val rows = inventory()[relay] ?: JSONArray()
@@ -235,7 +245,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val layout = column(16); target.addView(layout, FrameLayout.LayoutParams(AgentStyle.contentWidth(context, 720), -1, Gravity.CENTER_HORIZONTAL))
         val controls = row()
         val expanded = context.resources.configuration.screenWidthDp >= 600
-        controls.addView(AgentStyle.button(context, "新建 Agent", primary = true) { launchAgent() }, LinearLayout.LayoutParams(if (expanded) dp(160) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(8) })
+        controls.addView(AgentStyle.button(context, "新建 Agent", primary = true) { launchAgent() }, LinearLayout.LayoutParams(if (expanded) dp(140) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(6) })
+        controls.addView(AgentStyle.button(context, "新建终端", subtle = true) { createTerminal() }, LinearLayout.LayoutParams(if (expanded) dp(120) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(6) })
         if (expanded) controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         controls.addView(AgentStyle.button(context, "电脑管理", subtle = true) { chooseRelay(::manageRelay) }, LinearLayout.LayoutParams(-2, dp(48)))
         controls.addView(AgentStyle.iconButton(context, "refresh", "刷新") { inventory().keys.forEach { engine.send(it, JSONObject().put("type", "refresh_agents")) } }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -303,6 +314,10 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val count = if (search.isBlank()) "${members.size} 个 Agent" else "匹配 ${members.size}/${group.agents.size} 个 Agent"
         val server = if (group.server == "primary") "" else " · ${group.server}"
         workspaceHeader.addView(AgentGroupHeader(context, key, group.title, count + server, expanded, false, group.path) { toggleListGroup(rows, it) }, weight())
+        workspaceHeader.addView(AgentStyle.button(context, "＋ 终端", subtle = true) { createTerminalInWorkspace(group.relay, group.id, group.server) }.apply {
+            contentDescription = "在 ${group.title} 新建终端"
+            isEnabled = group.server == "primary" && !group.id.startsWith("cwd:") && managementReady(group.relay) && capability(group.relay, "terminal_create_v1")
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
         workspaceHeader.addView(AgentStyle.button(context, "＋ Agent", subtle = true) { launchInWorkspace(group.relay, group.id, group.server) }.apply {
             contentDescription = "在 ${group.title} 新建 Agent"
             isEnabled = group.server == "primary" && !group.id.startsWith("cwd:") && managementReady(group.relay)
@@ -429,7 +444,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     }
 
     private fun conversationOptions() {
-        val items = if (mode == "conversation") arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "更早消息", "搜索 / 复制", "刷新", "管理 Agent") else arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "字号 ＋", "字号 −", "搜索 / 复制", "刷新", "管理 Agent")
+        val items = if (mode == "conversation") arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "在此工作空间新建终端", "更早消息", "搜索 / 复制", "刷新", "管理 Agent") else arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "在此工作空间新建终端", "字号 ＋", "字号 −", "搜索 / 复制", "刷新", "管理 Agent")
         val choices = items + arrayOf(selected?.let { MonitorSettingsUi.muteLabel(context, relay, it) }.orEmpty(), "常驻监控设置") +
             if (selected?.optString("agent") == "codex") arrayOf("会话绑定诊断") else emptyArray()
         AlertDialog.Builder(context).setItems(choices) { _, index -> when (choices[index]) {
@@ -439,6 +454,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             "重命名 Agent" -> selected?.let { renameAgent(relay, JSONObject(it.toString())) }
             "模型 / 思考强度" -> selected?.let { modelSettings(relay, JSONObject(it.toString())) }
             "在此工作空间新建 Agent" -> selected?.let { launchInWorkspace(relay, it.optString("workspace_id"), AgentPresentation.server(it)) }
+            "在此工作空间新建终端" -> selected?.let { createTerminalInWorkspace(relay, it.optString("workspace_id"), AgentPresentation.server(it)) }
             "更早消息" -> loadHistory(true); "搜索 / 复制" -> showSearch(); "刷新" -> if (mode == "terminal") readPane() else loadHistory()
             "字号 ＋" -> terminal?.fontSize(1); "字号 −" -> terminal?.fontSize(-1); "管理 Agent" -> manageAgent()
         } }.show()
@@ -1024,6 +1040,50 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         if (choices.isEmpty()) { toast("没有可用工作空间，请先刷新或在电脑管理中创建工作空间"); return@chooseRelay }
         AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} [${it.optString("workspace_id")}] · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> launchInWorkspace(id, choices[index].getString("workspace_id")) }.show()
     } }
+    private fun createTerminalInWorkspace(id: String, workspaceId: String, server: String = "primary") {
+        if (!managementReady(id)) { toast("新建终端需要已连接、已同步的控制者设备"); return }
+        if (!capability(id, "terminal_create_v1")) { toast("请先升级此电脑上的 Relay 后再新建终端"); return }
+        val ws = workspaceMetadata(id, workspaceId, server)
+        if (ws == null || server != "primary" || ws.optString("cwd").isBlank()) { toast("工作空间身份或目录不可用，请先刷新"); return }
+        val key = "terminal_create:$id:$server:$workspaceId"
+        if (vault.read(key) != null) {
+            AlertDialog.Builder(context).setTitle("先核对上次创建结果").setMessage("上次在此工作空间新建终端的结果未确认。请先查看列表，避免重复创建。")
+                .setPositiveButton("已核对，清除待确认状态") { _, _ -> if (key !in pendingMutations) vault.remove(key) else toast("请求仍在处理中") }.setNegativeButton("返回", null).show(); return
+        }
+        AgentManagementDialogs.createTerminal(context, ws) { payload, done ->
+            val current = workspaceMetadata(id, workspaceId, server)
+            if (!managementReady(id) || current == null || current.optString("cwd") != ws.optString("cwd") || key in pendingMutations || vault.read(key) != null) done(null, "工作空间或连接已变化，请刷新后再创建")
+            else if (!capability(id, "terminal_create_v1")) done(null, "请先升级此电脑上的 Relay 后再新建终端")
+            else {
+                vault.write(key, "unconfirmed"); pendingMutations += key
+                engine.request(id, payload, 40000) { data, error ->
+                    pendingMutations -= key
+                    if (!AgentManagement.unknown(data, error)) vault.remove(key)
+                    done(data, error); engine.send(id, JSONObject().put("type", "refresh_agents"))
+                    if (error == null && !AgentManagement.unknown(data, null)) {
+                        val paneId = data?.optString("pane_id").orEmpty()
+                        if (paneId.isNotBlank()) {
+                            pendingTerminalOpen = id to paneId
+                            val rows = inventory()[id] ?: JSONArray()
+                            val created = (0 until rows.length()).map { rows.getJSONObject(it) }.find { it.optString("pane_id") == paneId }
+                            if (created != null && active) {
+                                pendingTerminalOpen = null
+                                open(id, created)
+                            }
+                        }
+                        toast("终端已创建在 ${ws.optString("label")}")
+                    }
+                }
+            }
+        }
+    }
+    private fun createTerminal() { chooseRelay { id ->
+        if (!capability(id, "terminal_create_v1")) { toast("请先升级此电脑上的 Relay 后再新建终端"); return@chooseRelay }
+        val rows = workspaces[id] ?: JSONArray()
+        val choices = (0 until rows.length()).map { rows.getJSONObject(it) }.filter { AgentPresentation.server(it) == "primary" }
+        if (choices.isEmpty()) { toast("没有可用工作空间，请先刷新或在电脑管理中创建工作空间"); return@chooseRelay }
+        AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} [${it.optString("workspace_id")}] · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> createTerminalInWorkspace(id, choices[index].getString("workspace_id")) }.show()
+    } }
     private fun chooseRelay(action: (String) -> Unit) { val list = engine.snapshot().optJSONArray("relays") ?: JSONArray(); AlertDialog.Builder(context).setTitle("选择电脑").setItems((0 until list.length()).map { list.getJSONObject(it).optString("label") }.toTypedArray()) { _, i -> action(list.getJSONObject(i).getString("id")) }.show() }
     fun manageRelay(id: String) {
         AlertDialog.Builder(context).setTitle(relayName(id)).setItems(arrayOf("已配对设备", "邀请新设备", "工作区 / Worktree", "创建工作区", "活动记录", "Pi 集成", "检查 relay 更新", "版本与能力")) { _, i -> when (i) {
@@ -1084,8 +1144,9 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val rows = workspaces[id] ?: JSONArray()
         AlertDialog.Builder(context).setTitle("工作区").setItems((0 until rows.length()).map { rows.getJSONObject(it).optString("label") + " · " + rows.getJSONObject(it).optString("cwd") }.toTypedArray()) { _, i ->
             val ws = rows.getJSONObject(i); val wsId = ws.getString("workspace_id")
-            AlertDialog.Builder(context).setTitle(ws.optString("label")).setItems(arrayOf("重命名", "关闭工作区", "列出 Worktree", "创建 Worktree", "移动顺序", "移除此 Worktree", "在此新建 Agent")) { _, choice -> when (choice) {
+            AlertDialog.Builder(context).setTitle(ws.optString("label")).setItems(arrayOf("重命名", "关闭工作区", "列出 Worktree", "创建 Worktree", "移动顺序", "移除此 Worktree", "在此新建 Agent", "在此新建终端")) { _, choice -> when (choice) {
                 6 -> launchInWorkspace(id, wsId, AgentPresentation.server(ws))
+                7 -> createTerminalInWorkspace(id, wsId, AgentPresentation.server(ws))
                 0 -> form("工作区名称", listOf("名称" to ws.optString("label"))) { relayCommand(id, "workspace_rename", JSONObject().put("workspace_id", wsId).put("label", it[0])) }
                 1 -> AlertDialog.Builder(context).setMessage("关闭工作区和其中的会话？").setPositiveButton("关闭") { _, _ -> relayCommand(id, "workspace_close", JSONObject().put("workspace_id", wsId)) }.setNegativeButton("取消", null).show()
                 2 -> engine.request(id, JSONObject().put("type", "worktree_list").put("workspace_id", wsId)) { data, e -> if (e != null) toast(e) else {
@@ -1150,7 +1211,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         }
     }
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    private fun capability(name: String) = configs[relay]?.optJSONArray("capabilities")?.let { list -> (0 until list.length()).any { list.optString(it) == name } } == true
+    private fun capability(id: String, name: String) = configs[id]?.optJSONArray("capabilities")?.let { list -> (0 until list.length()).any { list.optString(it) == name } } == true
+    private fun capability(name: String) = capability(relay, name)
     private fun relayName(id: String): String { val rows = engine.snapshot().optJSONArray("relays") ?: return id; return (0 until rows.length()).map { rows.getJSONObject(it) }.find { it.optString("id") == id }?.optString("label") ?: id }
     private fun showText(title: String, text: String) { val body = column(12); val query = EditText(context).apply { hint = "查找文本"; setSingleLine() }; val value = label(text, 14, textInk).apply { setTextIsSelectable(true); typeface = Typeface.MONOSPACE }; body.addView(query); body.addView(ScrollView(context).apply { addView(value) }, LinearLayout.LayoutParams(-1, dp(380))); query.addTextChangedListener(simpleWatcher { q -> value.text = if (q.isBlank()) text else text.lines().filter { it.contains(q, true) }.joinToString("\n") }); AlertDialog.Builder(context).setTitle(title).setView(body).setPositiveButton("关闭", null).setNeutralButton("复制全部") { _, _ -> copy(text) }.show() }
     private fun copy(value: String) { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Herdr", value)); toast("已复制") }

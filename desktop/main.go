@@ -95,28 +95,31 @@ type conversation struct {
 	terminalSearchOpen          bool
 }
 type machine struct {
-	notifiedTurns  map[string]string
-	config         relay.Computer
-	session        *relay.Session
-	cancel         context.CancelFunc
-	agents         []relay.Agent
-	workspaces     []relay.Workspace
-	status         string
-	capabilities   map[string]bool
-	profiles       []relay.Profile
-	launchDefaults map[string][]string
-	inventoryReady bool
-	protocol       int64
-	remote         *relay.TerminalConn
-	term           *terminal.Terminal
-	termIdentity   string
-	termState      string
-	opening        bool
-	epoch          uint64
-	filesystemRead bool
-	fileEpoch      uint64
-	fileContext    context.Context
-	fileCancel     context.CancelFunc
+	notifiedTurns        map[string]string
+	config               relay.Computer
+	session              *relay.Session
+	cancel               context.CancelFunc
+	agents               []relay.Agent
+	workspaces           []relay.Workspace
+	status               string
+	capabilities         map[string]bool
+	profiles             []relay.Profile
+	launchDefaults       map[string][]string
+	inventoryReady       bool
+	protocol             int64
+	remote               *relay.TerminalConn
+	term                 *terminal.Terminal
+	termIdentity         string
+	termManualDisconnect string
+	termAutoAttempted    string
+	termState            string
+	pendingSelectPane    string
+	opening              bool
+	epoch                uint64
+	filesystemRead       bool
+	fileEpoch            uint64
+	fileContext          context.Context
+	fileCancel           context.CancelFunc
 }
 type application struct {
 	math                           *nativeMath

@@ -1,7 +1,9 @@
 package transport
 
 import (
+	"context"
 	"testing"
+	"time"
 )
 
 func TestSendBufferItemLimit(t *testing.T) {
@@ -114,5 +116,57 @@ func TestAgentUpdatesNeverCoalesce(t *testing.T) {
 	}
 	if buf.Len() != 2 {
 		t.Fatalf("buffer length = %d, want both agent_update messages", buf.Len())
+	}
+}
+
+func TestSendBufferPushWaitBackpressuresAndReservesControlHeadroom(t *testing.T) {
+	buf := newSendBuffer(10, 4096)
+	for i := 0; i < 6; i++ {
+		if !buf.PushWait(context.Background(), []byte("frame"), "terminal_output", 4, 256) {
+			t.Fatalf("push %d failed before reserve threshold", i)
+		}
+	}
+
+	// Next streaming frame must block rather than steal the 4 reserved control slots.
+	pushed := make(chan bool, 1)
+	go func() {
+		pushed <- buf.PushWait(context.Background(), []byte("frame-7"), "terminal_output", 4, 256)
+	}()
+	select {
+	case ok := <-pushed:
+		t.Fatalf("streaming frame bypassed control reserve headroom: ok=%v", ok)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	// Control messages still fit inside the reserved headroom without eviction.
+	for i := 0; i < 4; i++ {
+		if !buf.Push([]byte(`{"type":"command_result"}`)) {
+			t.Fatalf("control push %d rejected despite reserved headroom", i)
+		}
+	}
+
+	// Draining enough items unblocks PushWait.
+	for i := 0; i < 5; i++ {
+		if _, ok := buf.Pop(); !ok {
+			t.Fatalf("pop %d failed", i)
+		}
+	}
+	select {
+	case ok := <-pushed:
+		if !ok {
+			t.Fatal("PushWait returned false after headroom freed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("PushWait did not unblock after Pop")
+	}
+
+	// Cancelled context stops waiting cleanly without closing the buffer.
+	for buf.Len() < 6 {
+		buf.Push([]byte("fill"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if buf.PushWait(ctx, []byte("late"), "terminal_output", 4, 256) {
+		t.Fatal("PushWait succeeded with cancelled context")
 	}
 }

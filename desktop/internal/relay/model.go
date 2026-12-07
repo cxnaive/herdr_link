@@ -110,6 +110,12 @@ func (a Agent) Identity() string {
 	b, _ := json.Marshal(t)
 	return string(b)
 }
+
+// TerminalIdentity identifies the live remote PTY independently of agent
+// session, generation, or binding transitions inside that terminal.
+func (a Agent) TerminalIdentity() string {
+	return a.ServerSessionID + "\x00" + a.PaneID + "\x00" + a.TerminalID
+}
 func (a Agent) Request(action string) Message {
 	return Message{"type": action, "pane_id": a.PaneID, "target": a.Target, "server_session_id": a.ServerSessionID, "cwd": a.Cwd}
 }
