@@ -42,6 +42,7 @@
     "agent_model_settings_v1",
     "agent_launch_args_v1",
     "agent_run_state_v1",
+    "terminal_create_v1",
     "session_binding_diagnostics_v1"
   ],
   "herdr_status": {
