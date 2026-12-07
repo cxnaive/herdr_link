@@ -396,10 +396,7 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 				})
 			}
 		} else {
-			directory := path.Join(chat.agent.Cwd, f.path)
-			if m.filesystemRead {
-				directory = "/" + f.path
-			}
+			directory := displayRemotePath(chat.agent.Cwd, f.path, m.filesystemRead)
 			ui.Text(c, directory).FontSize(11).TextColor(t.TextMuted).Selectable()
 			ui.Row(c).Gap(6).Children(func() {
 				if m.filesystemRead && ui.Button(c, "工作区").Clicked() {
@@ -424,10 +421,11 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 			ui.Row(c).Gap(6).Children(func() {
 				ui.TextInput(c, &f.jumpPath).Label("文件路径").Placeholder("文件路径；目录以 / 结尾").Grow(1)
 				if ui.Button(c, "打开路径").Disabled(f.loading || strings.TrimSpace(f.jumpPath) == "").Clicked() {
-					p, _, err := fileReference(chat.agent.Cwd, "", strings.TrimSpace(f.jumpPath), m.filesystemRead)
+					trimmed := strings.TrimSpace(f.jumpPath)
+					p, _, err := fileReference(chat.agent.Cwd, "", trimmed, m.filesystemRead)
 					if err != nil {
 						f.message = err.Error()
-					} else if strings.HasSuffix(f.jumpPath, "/") {
+					} else if strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, `\`) || (m.filesystemRead && isWindowsDriveSegment(p)) {
 						a.loadDirectory(m, chat, p, false)
 					} else {
 						a.openFile(m, chat, p)

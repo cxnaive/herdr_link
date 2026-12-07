@@ -7,7 +7,6 @@ import org.commonmark.node.Link
 import org.commonmark.node.Text
 import org.commonmark.parser.Parser
 import org.json.JSONObject
-import java.net.URI
 import java.net.URLDecoder
 import java.nio.file.Paths
 import java.util.Locale
@@ -30,21 +29,38 @@ object ReviewReferences {
     private val relativeFileSuffix = Regex("\\.[A-Za-z][A-Za-z0-9_-]{0,15}$")
     private val parser = Parser.builder().also(CodexFileCitations::configure).build()
     fun local(raw: String, cwd: String, relativeTo: String = "", label: String = "", unrestricted: Boolean = false): ReviewReference? = runCatching {
-        if (raw.isBlank() || raw.length > 8192 || raw.any { it.code < 32 } || raw.startsWith("//")) return null
+        if (raw.isBlank() || raw.length > 8192 || raw.any { it.code < 32 } || raw.startsWith("//") || raw.startsWith("\\\\")) return null
         var value = raw.trim()
         var anchor = value.substringAfter('#', "")
         value = value.substringBefore('#')
-        if (value.startsWith("file://")) value = Paths.get(URI(value)).toString()
+        if (RemotePaths.hasEncodedBackslash(value)) return null
+        if (value.startsWith("file://")) value = RemotePaths.parseFileUri(value) ?: return null
         else {
-            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(value) && !lineSuffix.containsMatchIn(value)) return null
-            value = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+            val isWinDrive = RemotePaths.isWindowsDrivePath(value)
+            if (!isWinDrive && Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(value) && !lineSuffix.containsMatchIn(value)) return null
+            if (!isWinDrive || !value.contains('\\')) value = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
         }
         var line = 0
         lineSuffix.find(value)?.let { line = it.groupValues[1].toIntOrNull() ?: 0; value = value.substring(0, it.range.first) }
+        if (value.startsWith('/') || RemotePaths.isWindowsDrivePath(value)) {
+            value = RemotePaths.canonicalAbsolute(value) ?: return null
+        }
         if (value.isBlank() && relativeTo.isNotBlank()) value = relativeTo
-        else if (!value.startsWith('/') && relativeTo.isNotBlank()) value = Paths.get(relativeTo).parent?.resolve(value)?.toString() ?: value
+        else if (!value.startsWith('/') && relativeTo.isNotBlank()) {
+            val rel = if (value.contains('\\') && RemotePaths.isWindowsDrivePath(cwd)) value.replace('\\', '/') else value
+            if (unrestricted) {
+                val baseRel = if (relativeTo.startsWith('/')) relativeTo else "/$relativeTo"
+                value = Paths.get(baseRel).parent?.resolve(rel)?.normalize()?.toString() ?: "/$rel"
+            } else {
+                value = Paths.get(relativeTo).parent?.resolve(rel)?.toString() ?: rel
+            }
+        }
         if (value.any { it.code < 32 }) return null
-        if (unrestricted && !value.startsWith('/') && relativeTo.isBlank()) value = Paths.get(cwd).resolve(value).toString()
+        if (unrestricted && !value.startsWith('/') && relativeTo.isBlank()) {
+            val baseCwd = RemotePaths.canonicalAbsolute(cwd) ?: return null
+            val rel = if (value.contains('\\') && RemotePaths.isWindowsDrivePath(cwd)) value.replace('\\', '/') else value
+            value = Paths.get(baseCwd).resolve(rel).normalize().toString()
+        }
         val path = ConversationPresentation.workspacePath(value, if (unrestricted) "/" else cwd) ?: return null
         anchor = URLDecoder.decode(anchor.replace("+", "%2B"), "UTF-8")
         Regex("^[Ll]([1-9][0-9]*)(?:[Cc][0-9]+)?(?:-[Ll]?[0-9]+)?$").matchEntire(anchor)?.let { line = it.groupValues[1].toIntOrNull() ?: 0 }
@@ -57,10 +73,11 @@ object ReviewReferences {
     private fun inlineFilePath(value: String): Boolean {
         if (value.isBlank() || value.any { it.code < 32 } || value.contains(":codex-file-citation{")) return false
         val path = value.substringBefore('#').replace(lineSuffix, "")
-        if (path.startsWith('/') || path.startsWith("./") || path.startsWith("../") || path.startsWith("file:///")) return true
+        if (path.startsWith('/') || path.startsWith("./") || path.startsWith("../") || path.startsWith("file:///") || RemotePaths.isWindowsDrivePath(path)) return true
         if (commonFile.matches(path)) return true
-        if (!path.contains('/') || path.substringBefore('/').any { it.isWhitespace() }) return false
-        val name = path.substringAfterLast('/')
+        val slashed = path.replace('\\', '/')
+        if (!slashed.contains('/') || slashed.substringBefore('/').any { it.isWhitespace() }) return false
+        val name = slashed.substringAfterLast('/')
         return commonFile.matches(name) || relativeFileSuffix.containsMatchIn(name)
     }
 
@@ -80,7 +97,7 @@ object ReviewReferences {
                 override fun visit(text: Text) {
                     if (text.parent is Link) return
                     // Plain absolute/explicit-relative paths also get a tappable file card.
-                    Regex("(?:^|[\\s（(])((?:/|\\./)[^\\s<>\"，。；）)]+)").findAll(text.literal).forEach { add(it.groupValues[1].trimEnd('.', ',', ';')) }
+                    Regex("(?:^|[\\s（(])((?:/|\\./|[A-Za-z]:[\\\\/])[^\\s<>\"，。；）)]+)").findAll(text.literal).forEach { add(it.groupValues[1].trimEnd('.', ',', ';')) }
                 }
             })
         }

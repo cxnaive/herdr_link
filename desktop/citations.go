@@ -152,7 +152,7 @@ func citationMarkdown(src string) string {
 	for _, cite := range citations {
 		value := cite.raw
 		if allowed[cite.token] {
-			label := path.Base(cite.path)
+			label := path.Base(strings.ReplaceAll(cite.path, `\`, "/"))
 			label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_", "`", "\\`").Replace(label)
 			value = "[" + label + "](herdr-file://open?path=" + url.QueryEscape(cite.path) + ")"
 		}
@@ -161,7 +161,87 @@ func citationMarkdown(src string) string {
 	return strings.NewReplacer(replacements...).Replace(text)
 }
 
-// Paths here belong to the remote POSIX workspace, even on a Windows client.
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+func isWindowsDriveSegment(s string) bool {
+	return len(s) == 2 && isASCIIAlpha(s[0]) && s[1] == ':'
+}
+func isWindowsDrivePath(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) >= 3 && isASCIIAlpha(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') {
+		return true
+	}
+	if len(s) >= 3 && s[0] == '/' && isASCIIAlpha(s[1]) && s[2] == ':' && (len(s) == 3 || s[3] == '/') {
+		return true
+	}
+	return false
+}
+func normalizeRemoteAbsolute(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.IndexFunc(trimmed, unicode.IsControl) >= 0 || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, `\\`) {
+		return "", false
+	}
+	if len(trimmed) >= 3 && isASCIIAlpha(trimmed[0]) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') {
+		drive := strings.ToUpper(trimmed[:1])
+		rest := strings.ReplaceAll(trimmed[2:], `\`, "/")
+		if strings.ContainsRune(rest, ':') {
+			return "", false
+		}
+		cleaned := strings.TrimRight(path.Clean(rest), "/")
+		if cleaned == "" || cleaned == "/" {
+			return "/" + drive + ":", true
+		}
+		return "/" + drive + ":" + cleaned, true
+	}
+	if len(trimmed) >= 3 && trimmed[0] == '/' && isASCIIAlpha(trimmed[1]) && trimmed[2] == ':' && (len(trimmed) == 3 || trimmed[3] == '/') {
+		drive := strings.ToUpper(trimmed[1:2])
+		rest := trimmed[3:]
+		if rest == "" {
+			return "/" + drive + ":", true
+		}
+		if strings.ContainsAny(rest, `\:`) {
+			return "", false
+		}
+		cleaned := strings.TrimRight(path.Clean(rest), "/")
+		if cleaned == "" || cleaned == "/" {
+			return "/" + drive + ":", true
+		}
+		return "/" + drive + ":" + cleaned, true
+	}
+	if !strings.HasPrefix(trimmed, "/") || strings.ContainsRune(trimmed, '\\') {
+		return "", false
+	}
+	return path.Clean(trimmed), true
+}
+func displayRemotePath(cwd, rel string, filesystem bool) string {
+	if filesystem {
+		if rel == "" {
+			return "/"
+		}
+		if isWindowsDrivePath(rel) || isWindowsDriveSegment(rel) {
+			return rel
+		}
+		return "/" + rel
+	}
+	base := strings.TrimRight(cwd, `/\`)
+	if abs, ok := normalizeRemoteAbsolute(cwd); ok {
+		if len(abs) >= 3 && abs[0] == '/' && isASCIIAlpha(abs[1]) && abs[2] == ':' && (len(abs) == 3 || abs[3] == '/') {
+			base = abs[1:]
+		} else {
+			base = abs
+		}
+	}
+	if rel == "" {
+		if base == "" {
+			return "/"
+		}
+		return base
+	}
+	return strings.TrimRight(base, "/") + "/" + rel
+}
+
+// Paths here belong to the remote Relay workspace (POSIX or Windows drive path).
 func workspaceReference(cwd, base, raw string) (relative, anchor string, err error) {
 	return fileReference(cwd, base, raw, false)
 }
@@ -174,7 +254,10 @@ func fileReference(cwd, base, raw string, filesystem bool) (relative, anchor str
 		}
 		raw = u.Query().Get("path")
 	}
-	if strings.ContainsAny(raw, "\x00\\") || strings.HasPrefix(raw, "//") || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+	if strings.ContainsRune(raw, '\x00') || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `\\`) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", "", bad
+	}
+	if strings.Contains(strings.ToLower(raw), "%5c") {
 		return "", "", bad
 	}
 	if strings.HasPrefix(raw, "file:") {
@@ -187,32 +270,50 @@ func fileReference(cwd, base, raw string, filesystem bool) (relative, anchor str
 			raw += "#" + u.Fragment
 		}
 	}
-	if u, e := url.Parse(raw); e == nil && u.Scheme != "" {
-		return "", "", bad
+	isWinDrive := isWindowsDrivePath(raw)
+	if !isWinDrive {
+		if u, e := url.Parse(raw); e == nil && u.Scheme != "" {
+			return "", "", bad
+		}
 	}
 	p, fragment, _ := strings.Cut(raw, "#")
 	anchor = fragment
-	if decoded, e := url.PathUnescape(p); e == nil {
-		p = decoded
-	} else {
+	if !isWinDrive || !strings.ContainsRune(p, '\\') {
+		if decoded, e := url.PathUnescape(p); e == nil {
+			p = decoded
+		} else {
+			return "", "", bad
+		}
+	}
+	if strings.IndexFunc(p, unicode.IsControl) >= 0 || strings.HasPrefix(p, "//") || strings.HasPrefix(p, `\\`) {
 		return "", "", bad
 	}
-	if strings.IndexFunc(p, unicode.IsControl) >= 0 || strings.HasPrefix(p, "//") {
+	cwdAbs, ok := normalizeRemoteAbsolute(cwd)
+	if !ok || p == "" {
 		return "", "", bad
 	}
-	root := path.Clean(cwd)
-	if !path.IsAbs(root) || p == "" || strings.ContainsRune(p, '\\') {
-		return "", "", bad
-	}
+	root := cwdAbs
 	if filesystem {
 		root = "/"
 	}
-	full := p
-	if !path.IsAbs(full) {
+	var full string
+	if strings.HasPrefix(p, "/") || isWindowsDrivePath(p) {
+		abs, absOK := normalizeRemoteAbsolute(p)
+		if !absOK {
+			return "", "", bad
+		}
+		full = abs
+	} else {
+		if strings.ContainsRune(p, '\\') {
+			if !isWindowsDrivePath(cwd) {
+				return "", "", bad
+			}
+			p = strings.ReplaceAll(p, `\`, "/")
+		}
 		if base == "" {
-			full = path.Join(cwd, full)
+			full = path.Join(cwdAbs, p)
 		} else {
-			full = path.Join(root, path.Dir(base), full)
+			full = path.Join(root, path.Dir(base), p)
 		}
 	}
 	full = path.Clean(full)

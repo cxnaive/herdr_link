@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun agentName(agent: JSONObject): String = AgentPresentation.title(agent)
     private fun selectWorkspace(relay: String, agent: JSONObject) {
-        relayId = relay; selectedAgent = JSONObject(agent.toString()); directory = if (relay in unrestrictedFiles) agent.optString("cwd").trim('/') else ""; query = ""; treeRoot = ""; entries = JSONArray(); busy = false
+        relayId = relay; selectedAgent = JSONObject(agent.toString()); directory = if (relay in unrestrictedFiles) RemotePaths.filesystemDirectory(agent.optString("cwd")).orEmpty() else ""; query = ""; treeRoot = ""; entries = JSONArray(); busy = false
         directoryPage = null; treeError = ""; treeTruncated = false; treePending = false; treeRequest++
         tab = "files"; fileGeneration++; loadTree()
     }
@@ -471,18 +471,21 @@ class MainActivity : ComponentActivity() {
         if (relayId in unrestrictedFiles) {
             val jumps = LinearLayout(this)
             jumps.addView(button("/ 根目录") { navigateDirectory("") }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
-            jumps.addView(button("Agent 工作目录") { navigateDirectory(selectedAgent!!.optString("cwd").trim('/')) }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
+            jumps.addView(button("Agent 工作目录") { navigateDirectory(RemotePaths.filesystemDirectory(selectedAgent!!.optString("cwd")).orEmpty()) }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
             jumps.addView(button("输入路径") {
-                val input = EditText(this).apply { setSingleLine(); hint = "/home/…"; setText("/$directory") }
+                val input = EditText(this).apply { setSingleLine(); hint = "/home/… 或 D:\\…"; setText(RemotePaths.display(directory, selectedAgent!!.optString("cwd"), true)) }
                 AlertDialog.Builder(this).setTitle("跳转到电脑目录").setView(input).setNegativeButton("取消", null).setPositiveButton("打开") { _, _ ->
-                    val raw = input.text.toString().trim()
-                    val path = runCatching { java.nio.file.Paths.get(raw).normalize() }.getOrNull()
-                    if (path == null || !path.isAbsolute) toast("请输入绝对目录路径") else navigateDirectory(path.toString().trim('/'))
+                    val path = RemotePaths.filesystemDirectory(input.text.toString())
+                    if (path == null) toast("请输入绝对目录路径") else navigateDirectory(path)
                 }.show()
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
             body.addView(jumps)
         }
-        val absoluteDirectory = (treeRoot.ifBlank { if (relayId in unrestrictedFiles) "/" else selectedAgent!!.optString("cwd") }.trimEnd('/') + if (directory.isEmpty()) "" else "/$directory").ifBlank { "/" }
+        val absoluteDirectory = if (relayId in unrestrictedFiles) {
+            RemotePaths.display(directory, selectedAgent!!.optString("cwd"), true)
+        } else {
+            RemotePaths.display(directory, treeRoot.ifBlank { selectedAgent!!.optString("cwd") }, false)
+        }
         body.addView(label(absoluteDirectory, 12, muted).apply { maxLines = 3; setTextIsSelectable(true) }.space(0, 4, 0, 10))
         searchField = EditText(this).apply {
             hint = if (directoryPaging()) "筛选当前目录已加载的条目…" else "搜索已加载的工作区条目…"; setTextColor(ink); setHintTextColor(muted); textSize = 14f; setSingleLine(); setText(query)

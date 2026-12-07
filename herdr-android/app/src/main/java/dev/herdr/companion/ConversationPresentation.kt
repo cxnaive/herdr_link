@@ -2,7 +2,6 @@ package dev.herdr.companion
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.nio.file.Paths
 
 object ConversationPresentation {
@@ -10,12 +9,22 @@ object ConversationPresentation {
     private val markdownImage = Regex("!\\[([^]]*)]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+\"[^\"]*\")?\\)")
     private val imageSuffix = Regex("(?i)\\.(png|jpe?g|webp|gif|bmp)$")
     fun workspacePath(value: String, cwd: String): String? = runCatching {
-        if (cwd.isBlank() || value.contains('\u0000') || value.startsWith("//")) return null
-        val source = if (value.startsWith("file://")) Paths.get(URI(value)) else {
-            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(value)) return null
-            Paths.get(value)
+        if (cwd.isBlank() || value.contains('\u0000') || value.startsWith("//") || value.startsWith("\\\\")) return null
+        val rootStr = RemotePaths.canonicalAbsolute(cwd) ?: return null
+        val windowsRoot = RemotePaths.isWindowsDrivePath(cwd)
+        val parsed = if (value.startsWith("file://")) RemotePaths.parseFileUri(value) ?: return null else value
+        val source = if (parsed.startsWith('/') || RemotePaths.isWindowsDrivePath(parsed)) {
+            Paths.get(RemotePaths.canonicalAbsolute(parsed) ?: return null)
+        } else {
+            if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(parsed)) return null
+            if (parsed.contains('\\')) {
+                if (!windowsRoot || RemotePaths.hasEncodedBackslash(value)) return null
+                Paths.get(parsed.replace('\\', '/'))
+            } else {
+                Paths.get(parsed)
+            }
         }
-        val root = Paths.get(cwd).normalize()
+        val root = Paths.get(rootStr).normalize()
         if (!root.isAbsolute) return null
         val path = (if (source.isAbsolute) source else root.resolve(source)).normalize()
         if (!path.startsWith(root) || path == root) return null
@@ -28,7 +37,7 @@ object ConversationPresentation {
             val inline = source.startsWith("data:image/")
             if (!inline && !imageSuffix.containsMatchIn(source)) return
             val path = if (inline) null else if (unrestricted) ReviewReferences.local(source, cwd, unrestricted = true)?.path else workspacePath(source, cwd)
-            val label = caption.ifBlank { if (inline) "图像" else source.substringAfterLast('/').take(160) }
+            val label = caption.ifBlank { if (inline) "图像" else FileRules.safeName(source).take(160) }
             result.putIfAbsent(path?.let { "workspace:$it" } ?: source, Image(source, label, path))
         }
         fun fromText(text: String) { markdownImage.findAll(text).forEach { add(it.groupValues[2].ifBlank { it.groupValues[3] }, it.groupValues[1]) } }

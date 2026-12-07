@@ -36,4 +36,12 @@ class ConversationPresentationTest {
         assertTrue(ConversationPresentation.toolSummary(JSONArray().put(JSONObject().put("state", "running"))).contains("进行中"))
         assertTrue(ConversationPresentation.toolSummary(JSONArray().put(JSONObject().put("error", true))).contains("失败"))
     }
+    @Test fun windowsToolImagePathsResolveInsideWorkspaceAndDisplayCleanLabels() {
+        val entry = JSONObject().put("tools", JSONArray().put(JSONObject().put("name", "read_file")
+            .put("input", """{"path":"D:\\platform\\plots\\loss.png"}""")))
+        val images = ConversationPresentation.images(entry, "D:\\platform\\")
+        assertEquals("plots/loss.png", images.single().workspacePath)
+        assertEquals("loss.png", images.single().label)
+        assertNull(ConversationPresentation.workspacePath("C:\\Users\\secret.png", "D:\\platform\\"))
+    }
 }

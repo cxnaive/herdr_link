@@ -61,6 +61,9 @@ func (a *application) applyFileAccess(m *machine, enabled, force bool) {
 }
 func fileHome(m *machine, agent relay.Agent) string {
 	if m.filesystemRead {
+		if abs, ok := normalizeRemoteAbsolute(agent.Cwd); ok {
+			return strings.TrimPrefix(abs, "/")
+		}
 		return strings.TrimPrefix(path.Clean(agent.Cwd), "/")
 	}
 	return ""

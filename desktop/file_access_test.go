@@ -43,6 +43,55 @@ func TestFileReferenceUsesGrantedRootAndDocumentBase(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsRemoteFileReferencesAndHomeDirectory(t *testing.T) {
+	cwd := `D:\platform\`
+	for _, row := range []struct {
+		base, raw, want string
+		granted         bool
+	}{
+		{"", "README.md", "README.md", false},
+		{"", "file:///D:/platform/src/main.go", "src/main.go", false},
+		{"", "file:///d:/platform/src/main.go", "src/main.go", false},
+		{"", `D:\platform\src\main.go`, "src/main.go", false},
+		{"docs/readme.md", "../README.md", "README.md", false},
+		{"", "file:///C:/Users/PC-Process/.gemini/antigravity-cli/brain/id/cloud-provenance-schema-v1.md", "C:/Users/PC-Process/.gemini/antigravity-cli/brain/id/cloud-provenance-schema-v1.md", true},
+		{"", `c:\Users\PC-Process\notes.md`, "C:/Users/PC-Process/notes.md", true},
+		{"", "README.md", "D:/platform/README.md", true},
+		{"C:/Users/PC-Process/docs/a.md", "../images/plot.png", "C:/Users/PC-Process/images/plot.png", true},
+		{"", `C:\`, "C:", true},
+		{"", "/", "", true},
+	} {
+		got, _, err := fileReference(cwd, row.base, row.raw, row.granted)
+		if err != nil || got != row.want {
+			t.Fatalf("fileReference(%q, %q, %q, %v) = %q, %v; want %q", cwd, row.base, row.raw, row.granted, got, err, row.want)
+		}
+	}
+	for _, raw := range []string{"file:///C:/Users/secret.md", `C:\Users\secret.md`, `D:\other\secret.md`, "../secret.md", `\\host\share\a.md`, `\\?\C:\a.md`, "D:relative.md", "bad%5cpath"} {
+		if _, _, err := fileReference(cwd, "", raw, false); err == nil {
+			t.Fatalf("windows workspace escaped: %q", raw)
+		}
+	}
+	for _, raw := range []string{`\\host\share\a.md`, `\\?\C:\a.md`, "file:///C:/Users/a.md:stream", "C:/Users/a.md:stream", "bad%5cpath", "D:relative.md"} {
+		if _, _, err := fileReference(cwd, "", raw, true); err == nil {
+			t.Fatalf("unsafe windows path accepted: %q", raw)
+		}
+	}
+	m := &machine{filesystemRead: true}
+	if got := fileHome(m, relay.Agent{Cwd: cwd}); got != "D:/platform" {
+		t.Fatalf("fileHome = %q, want D:/platform", got)
+	}
+	if got := displayRemotePath(cwd, "C:/Users/PC-Process/a.md", true); got != "C:/Users/PC-Process/a.md" {
+		t.Fatalf("displayRemotePath(fs) = %q", got)
+	}
+	if got := displayRemotePath(cwd, "src", false); got != "D:/platform/src" {
+		t.Fatalf("displayRemotePath(ws) = %q", got)
+	}
+	converted := citationMarkdown(`结果 :codex-file-citation{path="D:\\platform\\src\\main.go" purpose="source"}`)
+	if !bytes.Contains([]byte(converted), []byte("[main.go](herdr-file://open?path=")) {
+		t.Fatalf("windows citation label = %q", converted)
+	}
+}
 func TestPermissionChangeClearsAllPreviewsAndCancelsTransfers(t *testing.T) {
 	a, m, chat := managementFixture(t)
 	m.capabilities = map[string]bool{"filesystem_read_opt_in_v1": true}

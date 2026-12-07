@@ -100,7 +100,7 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
             fileActions.addView(AgentStyle.button(context, "下载原文件", primary = true) { if (current()) download.invoke(ref.path, false) }.apply { contentDescription = "下载原文件到手机" }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
             fileActions.addView(button("分享", "下载后分享原文件") { if (current()) download.invoke(ref.path, true) }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
-        val displayPath = if (ref.inlineImage != null) "对话内嵌图像" else (if (unrestricted) "/" else "") + ref.path
+        val displayPath = if (ref.inlineImage != null) "对话内嵌图像" else RemotePaths.display(ref.path, cwd, unrestricted)
         title.text = ref.label; subtitle.text = "${ref.kind.uppercase()} · $displayPath"
         body.addView(label("正在读取原始文件…", 15f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
         fun accept(data: JSONObject?, error: String?) {
@@ -202,7 +202,7 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
             val missing = message.equals("Workspace file was not found", ignoreCase = true)
             addView(label(if (missing) "找不到引用的文件" else message, 15f))
             if (missing) {
-                val absolute = if (unrestricted) "/${ref.path}" else "${cwd.trimEnd('/')}/${ref.path}"
+                val absolute = RemotePaths.display(ref.path, cwd, unrestricted)
                 addView(label("实际读取路径：\n$absolute", 13f).apply { setTextColor(muted); setTextIsSelectable(true) })
                 addView(label("名称或发布标签不一定是本地文件；也可能文件已移动。请使用完整文件路径或有效下载链接。不会自动寻找其他目录中的同名文件。", 13f).apply { setTextColor(muted) })
             }

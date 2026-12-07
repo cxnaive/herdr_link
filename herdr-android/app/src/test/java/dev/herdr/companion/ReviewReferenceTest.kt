@@ -80,4 +80,76 @@ class ReviewReferenceTest {
         assertEquals(listOf("output/download.zip"), ReviewReferences.documents(JSONObject().put("text", "$manyTags [下载](output/download.zip)"), "/work/project").map { it.path })
     }
 
+    @Test fun windowsWorkspacesAndFilesystemLinksResolveWithoutEscaping() {
+        val cwd = "D:\\platform\\"
+        assertEquals("README.md", ReviewReferences.local("README.md", cwd)!!.path)
+        assertEquals("src/main.go", ReviewReferences.local("file:///D:/platform/src/main.go#L14", cwd)!!.path)
+        assertEquals(14, ReviewReferences.local("file:///d:/platform/src/main.go#L14", cwd)!!.line)
+        assertEquals("src/main.go", ReviewReferences.local("D:\\platform\\src\\main.go:22:4", cwd)!!.path)
+        assertEquals(22, ReviewReferences.local("D:\\platform\\src\\main.go:22:4", cwd)!!.line)
+        assertEquals("docs/images/plot.png", ReviewReferences.local("images/plot.png", cwd, "docs/readme.md")!!.path)
+        assertEquals("README.md", ReviewReferences.local("../README.md", cwd, "docs/readme.md")!!.path)
+
+        // Workspace scope must stay strictly inside D:\platform.
+        for (outside in listOf(
+            "file:///C:/Users/PC-Process/.gemini/antigravity-cli/brain/id/cloud-provenance-schema-v1.md",
+            "C:\\Users\\PC-Process\\secret.md",
+            "D:\\other\\secret.md",
+            "../../secret.md",
+            "\\\\host\\share\\secret.md",
+            "\\\\?\\C:\\Windows\\win.ini",
+            "D:relative.md",
+            "bad%5cpath.md",
+        )) {
+            assertNull(outside, ReviewReferences.local(outside, cwd, "docs/readme.md", unrestricted = false))
+        }
+
+        // Unrestricted filesystem scope resolves cross-drive Windows paths and relative workspace links.
+        assertEquals(
+            "C:/Users/PC-Process/.gemini/antigravity-cli/brain/id/cloud-provenance-schema-v1.md",
+            ReviewReferences.local(
+                "file:///C:/Users/PC-Process/.gemini/antigravity-cli/brain/id/cloud-provenance-schema-v1.md",
+                cwd,
+                unrestricted = true,
+            )!!.path,
+        )
+        assertEquals(
+            "C:/Users/PC-Process/notes.md",
+            ReviewReferences.local("c:\\Users\\PC-Process\\notes.md", cwd, unrestricted = true)!!.path,
+        )
+        assertEquals(
+            "D:/platform/README.md",
+            ReviewReferences.local("README.md", cwd, unrestricted = true)!!.path,
+        )
+        assertEquals(
+            "C:/Users/PC-Process/images/fig.png",
+            ReviewReferences.local("../images/fig.png", cwd, "C:/Users/PC-Process/docs/note.md", unrestricted = true)!!.path,
+        )
+        for (unsafe in listOf("\\\\host\\share\\a.md", "\\\\?\\C:\\a.md", "C:/Users/a.md:stream", "bad%5cpath", "D:relative.md")) {
+            assertNull(unsafe, ReviewReferences.local(unsafe, cwd, unrestricted = true))
+        }
+
+        val entry = JSONObject().put(
+            "text",
+            "查看 `D:\\platform\\docs\\guide.md` 与 C:\\Users\\PC-Process\\report.md 和 [架构](file:///C:/Users/PC-Process/schema.md)",
+        )
+        assertEquals(
+            listOf("docs/guide.md"),
+            ReviewReferences.documents(entry, cwd, unrestricted = false).map { it.path },
+        )
+        assertEquals(
+            listOf("D:/platform/docs/guide.md", "C:/Users/PC-Process/report.md", "C:/Users/PC-Process/schema.md"),
+            ReviewReferences.documents(entry, cwd, unrestricted = true).map { it.path },
+        )
+
+        assertEquals("D:/platform", RemotePaths.filesystemDirectory(cwd))
+        assertEquals("C:", RemotePaths.filesystemDirectory("C:\\"))
+        assertEquals("C:/Users/PC-Process", RemotePaths.filesystemDirectory("C:\\Users\\PC-Process"))
+        assertEquals("", RemotePaths.filesystemDirectory("/"))
+        assertNull(RemotePaths.filesystemDirectory("\\\\host\\share"))
+        assertEquals("C:/Users/PC-Process/a.md", RemotePaths.display("C:/Users/PC-Process/a.md", cwd, true))
+        assertEquals("D:/platform/README.md", RemotePaths.display("README.md", cwd, false))
+        assertEquals("/var/reports/a.md", RemotePaths.display("var/reports/a.md", "/work/project", true))
+    }
+
 }
