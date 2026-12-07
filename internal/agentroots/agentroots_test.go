@@ -778,7 +778,16 @@ func TestProfileCacheRefreshesDanglingSymlinkAfterExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(home, "mounted-profile")
+	// Create target before symlinking so Windows records a directory symlink
+	// (SYMBOLIC_LINK_FLAG_DIRECTORY), then remove it to simulate an unmounted
+	// target that later reappears.
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	requireTestSymlink(t, target, filepath.Join(profiles, "mounted"))
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
 	if got := OMP(home); len(got) != 1 {
 		t.Fatalf("initial roots = %v, want only the home default while target is absent", got)
 	}
