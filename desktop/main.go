@@ -63,6 +63,15 @@ type conversation struct {
 	historyEpoch                uint64
 	images                      map[string]*conversationImage
 	markdownCache               map[string]renderedText
+	blocksCache                 []timelineBlock
+	blocksSig                   []entrySignature
+	blocksGen                   uint64
+	searchCacheGen              uint64
+	searchCacheQuery            string
+	searchCacheBlocks           []timelineBlock
+	toolValueCache              map[string]string
+	cachingHistory              bool
+	cacheHistoryDirty           bool
 	question                    questionForm
 	attachments                 []relay.Attachment
 	uploading                   bool

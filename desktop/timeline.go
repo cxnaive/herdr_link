@@ -30,10 +30,118 @@ func (c *conversation) markdownText(id, src string) string {
 }
 
 type timelineBlock struct {
-	key     string
-	message *entry
-	tools   []timelineTool
-	images  []imageReference
+	key           string
+	message       *entry
+	messageImages []imageReference
+	tools         []timelineTool
+	images        []imageReference
+}
+
+type entrySignature struct {
+	id, role, text string
+	tools, images  int
+	firstTool      *map[string]any
+	lastTool       *map[string]any
+}
+
+func signatureFor(e *entry) entrySignature {
+	sig := entrySignature{
+		id:     e.ID,
+		role:   e.Role,
+		text:   e.Text,
+		tools:  len(e.Tools),
+		images: len(e.Images),
+	}
+	if n := len(e.Tools); n > 0 {
+		sig.firstTool = &e.Tools[0]
+		sig.lastTool = &e.Tools[n-1]
+	}
+	return sig
+}
+
+func (c *conversation) blocksMatch(entries []entry) bool {
+	if c.blocksCache == nil || len(c.blocksSig) != len(entries) {
+		return false
+	}
+	for i := range entries {
+		e := &entries[i]
+		s := c.blocksSig[i]
+		if e.ID != s.id || e.Role != s.role || e.Text != s.text || len(e.Tools) != s.tools || len(e.Images) != s.images {
+			return false
+		}
+		if len(e.Tools) > 0 && (&e.Tools[0] != s.firstTool || &e.Tools[len(e.Tools)-1] != s.lastTool) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *conversation) cachedBlocks() []timelineBlock {
+	if c.blocksMatch(c.entries) {
+		return c.blocksCache
+	}
+	c.blocksCache = conversationBlocks(c.entries)
+	if cap(c.blocksSig) < len(c.entries) {
+		c.blocksSig = make([]entrySignature, len(c.entries))
+	} else {
+		c.blocksSig = c.blocksSig[:len(c.entries)]
+	}
+	for i := range c.entries {
+		c.blocksSig[i] = signatureFor(&c.entries[i])
+	}
+	c.blocksGen++
+	c.searchCacheBlocks = nil
+	c.searchCacheQuery = ""
+	if len(c.toolValueCache) > 0 {
+		clear(c.toolValueCache)
+	}
+	return c.blocksCache
+}
+
+func (c *conversation) cachedToolValue(toolKey, field string, v any) string {
+	cacheKey := toolKey + "\x00" + field
+	if c.toolValueCache != nil {
+		if value, ok := c.toolValueCache[cacheKey]; ok {
+			return value
+		}
+	}
+	value := toolValue(v)
+	if c.toolValueCache == nil || len(c.toolValueCache) > 4096 {
+		c.toolValueCache = map[string]string{}
+	}
+	c.toolValueCache[cacheKey] = value
+	return value
+}
+
+func (c *conversation) filteredBlocks(blocks []timelineBlock, query string) []timelineBlock {
+	if query == "" {
+		return blocks
+	}
+	if c.searchCacheGen == c.blocksGen && c.searchCacheQuery == query && c.searchCacheBlocks != nil {
+		return c.searchCacheBlocks
+	}
+	filtered := make([]timelineBlock, 0, len(blocks))
+	for _, block := range blocks {
+		matched := false
+		if block.message != nil && strings.Contains(strings.ToLower(block.message.Text), query) {
+			matched = true
+		}
+		if !matched {
+			for _, tool := range block.tools {
+				if strings.Contains(strings.ToLower(c.cachedToolValue(tool.key, "*", tool.value)), query) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			filtered = append(filtered, block)
+		}
+	}
+	c.searchCacheGen = c.blocksGen
+	c.searchCacheQuery = query
+	c.searchCacheBlocks = filtered
+	return filtered
 }
 
 func conversationBlocks(entries []entry) []timelineBlock {
@@ -51,7 +159,11 @@ func conversationBlocks(entries []entry) []timelineBlock {
 		if boundary {
 			flush()
 			if e.Text != "" || len(e.Images) > 0 || e.Role == "user" {
-				blocks = append(blocks, timelineBlock{key: "message:" + e.ID, message: e})
+				blocks = append(blocks, timelineBlock{
+					key:           "message:" + e.ID,
+					message:       e,
+					messageImages: entryImages(*e, false),
+				})
 			}
 		}
 		for j, tool := range e.Tools {
@@ -89,22 +201,9 @@ func toolValue(v any) string {
 }
 func (a *application) timelineView(c *ui.Context, m *machine, chat *conversation) {
 	a.configureChatMarkdown(m, chat)
-	blocks := conversationBlocks(chat.entries)
+	blocks := chat.cachedBlocks()
 	if query := strings.ToLower(strings.TrimSpace(chat.search)); query != "" {
-		filtered := []timelineBlock{}
-		for _, block := range blocks {
-			content := ""
-			if block.message != nil {
-				content = block.message.Text
-			}
-			for _, tool := range block.tools {
-				content += toolValue(tool.value)
-			}
-			if strings.Contains(strings.ToLower(content), query) {
-				filtered = append(filtered, block)
-			}
-		}
-		blocks = filtered
+		blocks = chat.filteredBlocks(blocks, query)
 	}
 	chat.list.Key = func(i int) any { return blocks[i].key }
 	chat.list.FollowEnd = chat.search == ""
@@ -118,14 +217,14 @@ func (a *application) timelineView(c *ui.Context, m *machine, chat *conversation
 						if e.Text != "" {
 							ui.Text(bc, e.Text).Selectable().MaxWidthPercent(85).Padding(12, 16).Radius(12).Background(c.Theme().Surface)
 						}
-						a.conversationImagesView(bc, m, chat, entryImages(*e, false))
+						a.conversationImagesView(bc, m, chat, block.messageImages)
 					})
 				} else {
 					ui.Text(bc, chat.agent.Provider()).FontSize(12).TextColor(c.Theme().TextMuted)
 					if e.Text != "" {
 						a.markdownView(bc, chat.markdownText(e.ID, e.Text), chat.md)
 					}
-					a.conversationImagesView(bc, m, chat, entryImages(*e, false))
+					a.conversationImagesView(bc, m, chat, block.messageImages)
 				}
 				return
 			}
@@ -150,7 +249,7 @@ func (a *application) timelineView(c *ui.Context, m *machine, chat *conversation
 									ui.Text(tc, statusLabel(state)).FontSize(11).TextColor(c.Theme().TextMuted)
 								}
 								for _, field := range []struct{ key, label string }{{"input", "输入"}, {"output", "输出"}} {
-									value := toolValue(tool.value[field.key])
+									value := chat.cachedToolValue(tool.key, field.key, tool.value[field.key])
 									if value == "" {
 										continue
 									}

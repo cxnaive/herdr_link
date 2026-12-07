@@ -42,6 +42,30 @@ type fileBrowser struct {
 	jumpPath                                          string
 	filesystem                                        bool
 	fileEpoch                                         uint64
+	previewCachedDoc                                  *relay.Document
+	previewCachedRaw                                  string
+	previewCachedMarkdown                             string
+	previewHasMarkdown                                bool
+}
+
+func (f *fileBrowser) previewText(asMarkdown bool) string {
+	if f.document == nil {
+		return ""
+	}
+	if f.previewCachedDoc != f.document {
+		f.previewCachedDoc = f.document
+		f.previewCachedRaw = string(f.document.Data)
+		f.previewCachedMarkdown = ""
+		f.previewHasMarkdown = false
+	}
+	if !asMarkdown {
+		return f.previewCachedRaw
+	}
+	if !f.previewHasMarkdown {
+		f.previewCachedMarkdown = citationMarkdown(f.previewCachedRaw)
+		f.previewHasMarkdown = true
+	}
+	return f.previewCachedMarkdown
 }
 
 func (f *fileBrowser) closePDF() {
@@ -382,9 +406,9 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 					if f.document != nil && f.document.Kind == "text" {
 						ext := strings.ToLower(path.Ext(f.document.Path))
 						if ext == ".md" || ext == ".markdown" {
-							a.markdownView(c, citationMarkdown(string(f.document.Data)), f.md)
+							a.markdownView(c, f.previewText(true), f.md)
 						} else {
-							ui.Text(c, string(f.document.Data)).Font("monospace").FontSize(12).Selectable()
+							ui.Text(c, f.previewText(false)).Font("monospace").FontSize(12).Selectable()
 						}
 					}
 					if f.bitmap != nil {

@@ -32,12 +32,20 @@ func (s *storage) saveHistory(key string, entries []entry, revision string, book
 	if len(entries) > 300 {
 		entries = entries[len(entries)-300:]
 	}
-	for len(entries) > 0 {
-		b, _ := json.Marshal(entries)
-		if len(b) <= 1024*1024 {
-			break
+	if len(entries) > 0 {
+		if b, _ := json.Marshal(entries); len(b) > 1024*1024 {
+			lo, hi := 1, len(entries)
+			for lo < hi {
+				mid := lo + (hi-lo)/2
+				b, _ := json.Marshal(entries[mid:])
+				if len(b) <= 1024*1024 {
+					hi = mid
+				} else {
+					lo = mid + 1
+				}
+			}
+			entries = entries[lo:]
 		}
-		entries = entries[1:]
 	}
 	if len(entries) == 0 && bookmark.Anchor == "" && !bookmark.All {
 		return nil
@@ -72,10 +80,49 @@ func (a *application) cacheHistory(m *machine, c *conversation) {
 	if a.store == nil || time.Since(c.lastCached) < 15*time.Second {
 		return
 	}
-	c.lastCached = time.Now()
-	if err := a.store.saveHistory(m.config.ID+":"+c.agent.Identity(), c.entries, c.revision, c.historyBookmark); err != nil {
-		a.status = "未能保存最近对话：" + err.Error()
+	if a.win == nil {
+		c.lastCached = time.Now()
+		if err := a.store.saveHistory(m.config.ID+":"+c.agent.Identity(), c.entries, c.revision, c.historyBookmark); err != nil {
+			a.status = "未能保存最近对话：" + err.Error()
+		}
+		return
 	}
+	if c.cachingHistory {
+		c.cacheHistoryDirty = true
+		return
+	}
+	c.cachingHistory = true
+	c.cacheHistoryDirty = false
+	c.lastCached = time.Now()
+	key := m.config.ID + ":" + c.agent.Identity()
+	revision := c.revision
+	bookmark := c.historyBookmark
+	if bookmark.Anchor == "" && len(c.entries) > 0 {
+		bookmark.Anchor = c.entries[0].ID
+	}
+	tail := c.entries
+	if len(tail) > 300 {
+		tail = tail[len(tail)-300:]
+	}
+	snapshot := append([]entry(nil), tail...)
+	store := a.store
+	go func() {
+		err := store.saveHistory(key, snapshot, revision, bookmark)
+		if a.ctx.Err() != nil {
+			return
+		}
+		a.win.Update(func() {
+			c.cachingHistory = false
+			if err != nil {
+				a.status = "未能保存最近对话：" + err.Error()
+			}
+			if c.cacheHistoryDirty {
+				c.cacheHistoryDirty = false
+				c.lastCached = time.Time{}
+				a.cacheHistory(m, c)
+			}
+		})
+	}()
 }
 func mergeHistory(old, incoming []entry, older bool) []entry {
 	if older {

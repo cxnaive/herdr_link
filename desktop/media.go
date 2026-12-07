@@ -55,6 +55,9 @@ func entryImages(e entry, toolsOnly bool) []imageReference {
 		refs = append(refs, imageReference{source, label})
 	}
 	fromText := func(src string) {
+		if !strings.Contains(src, "![") {
+			return
+		}
 		doc := parser.New(parser.Default)
 		doc.Set(src)
 		for i := 0; i < doc.Len(); i++ {
