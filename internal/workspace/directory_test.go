@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,11 @@ func TestDirectoryPaginationHasNoDuplicatesOrMissingItems(t *testing.T) {
 	for i := 0; i < 431; i++ {
 		writeTestFile(t, filepath.Join(root, "result", fmt.Sprintf("%04d.txt", i)), "fixture")
 	}
-	for _, name := range []string{"ABC", "abc", "目录"} {
+	subDirs := []string{"ABC", "abc", "目录"}
+	if runtime.GOOS == "windows" {
+		subDirs = []string{"ABC", "abd", "目录"}
+	}
+	for _, name := range subDirs {
 		if err := os.Mkdir(filepath.Join(root, "result", name), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -110,19 +115,23 @@ func TestDirectoryCursorRejectsChangesAndOtherRootsOrDirectories(t *testing.T) {
 func TestDirectoryRejectsEscapesSymlinksInvalidRequestsAndCancelledReads(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "normal", "file.txt"), "fixture")
-	if err := os.Symlink(t.TempDir(), filepath.Join(root, "outside")); err != nil {
-		t.Fatal(err)
+	symlinksCreated := createTestSymlink(t, t.TempDir(), filepath.Join(root, "outside")) &&
+		createTestSymlink(t, "normal", filepath.Join(root, "inside"))
+	unsafePaths := []string{"../", "/tmp", "normal/../", "normal/file.txt"}
+	if symlinksCreated {
+		unsafePaths = append(unsafePaths, "outside", "inside", "inside/child")
 	}
-	if err := os.Symlink("normal", filepath.Join(root, "inside")); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"../", "/tmp", "normal/../", "outside", "inside", "inside/child", "normal/file.txt"} {
+	for _, path := range unsafePaths {
 		if _, err := ListDirectory(t.Context(), root, path, "", 10); err == nil {
 			t.Fatalf("unsafe directory accepted: %s", path)
 		}
 	}
 	page, err := ListDirectory(t.Context(), root, "", "", 10)
-	if err != nil || len(page.Entries) != 1 || page.Skipped != 2 {
+	expectedSkipped := 0
+	if symlinksCreated {
+		expectedSkipped = 2
+	}
+	if err != nil || len(page.Entries) != 1 || page.Skipped != expectedSkipped {
 		t.Fatalf("symlink listing: %+v %v", page, err)
 	}
 	for _, limit := range []int{-1, maxDirectoryPage + 1} {

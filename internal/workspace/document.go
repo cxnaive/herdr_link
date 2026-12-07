@@ -42,16 +42,12 @@ func ReadDocumentChunk(workspace, path, cursor, expected string) (DocumentFile, 
 			return DocumentFile{}, publicError("Invalid document cursor or revision")
 		}
 	}
-	root, err := openWorkspace(workspace)
+	target, err := openReadTarget(workspace, path, false)
 	if err != nil {
 		return DocumentFile{}, err
 	}
-	defer root.Close()
-	path, err = safePath(path)
-	if err != nil {
-		return DocumentFile{}, err
-	}
-	file, info, err := root.regularFile(path)
+	defer target.Close()
+	file, info, err := target.root.regularFile(target.relPath)
 	if err != nil {
 		return DocumentFile{}, err
 	}
@@ -88,5 +84,5 @@ func ReadDocumentChunk(workspace, path, cursor, expected string) (DocumentFile, 
 	if end < len(data) {
 		next = strconv.Itoa(end)
 	}
-	return DocumentFile{Path: path, MediaType: media, Kind: kind, Data: base64.StdEncoding.EncodeToString(data[offset:end]), Size: len(data), ReadOnly: true, Offset: offset, NextCursor: next, SHA256: digest}, nil
+	return DocumentFile{Path: target.responsePath, MediaType: media, Kind: kind, Data: base64.StdEncoding.EncodeToString(data[offset:end]), Size: len(data), ReadOnly: true, Offset: offset, NextCursor: next, SHA256: digest}, nil
 }

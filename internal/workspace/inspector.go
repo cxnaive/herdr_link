@@ -93,7 +93,7 @@ type rootContext struct {
 
 func openWorkspace(path string) (*rootContext, error) {
 	path = strings.TrimSpace(path)
-	if path == "" {
+	if path == "" || rejectInvalidWorkspaceRoot(path) {
 		return nil, publicError("Workspace path is unavailable")
 	}
 	canonical, err := filepath.EvalSymlinks(path)
@@ -112,6 +112,85 @@ func openWorkspace(path string) (*rootContext, error) {
 }
 
 func (r *rootContext) Close() { _ = r.root.Close() }
+
+type readTarget struct {
+	root         *rootContext
+	relPath      string
+	responsePath string
+	displayRoot  string
+}
+
+func (t *readTarget) Close() {
+	if t != nil && t.root != nil {
+		t.root.Close()
+	}
+}
+
+func openReadTarget(workspace, rawPath string, allowEmptyRel bool) (*readTarget, error) {
+	if isVirtualFilesystemRoot(workspace) {
+		clean, err := safePath(rawPath)
+		if err != nil {
+			return nil, err
+		}
+		_, driveRoot, rel, ok := splitVirtualFilesystemPath(clean)
+		if !ok {
+			if allowEmptyRel {
+				return nil, publicError("Workspace directory is unavailable or is a symbolic link")
+			}
+			return nil, publicError("Workspace file was not found")
+		}
+		if rel == "" && !allowEmptyRel {
+			return nil, publicError("Workspace preview only supports regular files")
+		}
+		if rel != "" {
+			rel, err = safePath(rel)
+			if err != nil {
+				return nil, err
+			}
+		}
+		root, err := openWorkspace(driveRoot)
+		if err != nil {
+			if allowEmptyRel {
+				return nil, publicError("Workspace directory is unavailable or is a symbolic link")
+			}
+			return nil, publicError("Workspace file was not found")
+		}
+		return &readTarget{
+			root:         root,
+			relPath:      rel,
+			responsePath: clean,
+			displayRoot:  "/",
+		}, nil
+	}
+
+	root, err := openWorkspace(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if rawPath == "" && allowEmptyRel {
+		return &readTarget{
+			root:         root,
+			relPath:      "",
+			responsePath: "",
+			displayRoot:  clientDirectoryRoot(root.path),
+		}, nil
+	}
+	clean, err := safePath(rawPath)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	if filepath.VolumeName(clean) != "" {
+		root.Close()
+		return nil, publicError("Invalid workspace-relative path")
+	}
+	return &readTarget{
+		root:         root,
+		relPath:      clean,
+		responsePath: clean,
+		displayRoot:  clientDirectoryRoot(root.path),
+	}, nil
+}
 
 func safePath(path string) (string, error) {
 	path = filepath.ToSlash(strings.TrimSpace(path))
@@ -209,22 +288,18 @@ func TreeFor(workspace string) (Tree, error) {
 }
 
 func ReadFile(workspace, path string) (File, error) {
-	root, err := openWorkspace(workspace)
+	target, err := openReadTarget(workspace, path, false)
 	if err != nil {
 		return File{}, err
 	}
-	defer root.Close()
-	path, err = safePath(path)
-	if err != nil {
-		return File{}, err
-	}
-	file, info, err := root.regularFile(path)
+	defer target.Close()
+	file, info, err := target.root.regularFile(target.relPath)
 	if err != nil {
 		return File{}, err
 	}
 	defer file.Close()
 
-	extensionType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
+	extensionType := mime.TypeByExtension(strings.ToLower(filepath.Ext(target.relPath)))
 	limit := int64(maxTextBytes)
 	kind := "text"
 	if strings.HasPrefix(extensionType, "image/") && extensionType != "image/svg+xml" {
@@ -248,14 +323,14 @@ func ReadFile(workspace, path string) (File, error) {
 			return File{}, publicError("Workspace image type is not supported")
 		}
 		return File{
-			Path: path, MediaType: mediaType, Kind: kind, Size: info.Size(),
+			Path: target.responsePath, MediaType: mediaType, Kind: kind, Size: info.Size(),
 			DataURL: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data),
 		}, nil
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return File{}, publicError("Binary workspace files cannot be previewed")
 	}
-	return File{Path: path, MediaType: mediaType, Kind: kind, Text: string(data), Size: info.Size()}, nil
+	return File{Path: target.responsePath, MediaType: mediaType, Kind: kind, Text: string(data), Size: info.Size()}, nil
 }
 
 type boundedBuffer struct {

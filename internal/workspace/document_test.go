@@ -38,12 +38,8 @@ func TestDocumentRejectsTraversalSymlinksDirectoriesAndLargeFiles(t *testing.T) 
 	if err := os.WriteFile(secret, []byte("%PDF-secret"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(secret, filepath.Join(root, "link.pdf")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, "external")); err != nil {
-		t.Fatal(err)
-	}
+	symlinksCreated := createTestSymlink(t, secret, filepath.Join(root, "link.pdf")) &&
+		createTestSymlink(t, outside, filepath.Join(root, "external"))
 	f, err := os.Create(filepath.Join(root, "large.pdf"))
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +48,11 @@ func TestDocumentRejectsTraversalSymlinksDirectoriesAndLargeFiles(t *testing.T) 
 		t.Fatal(err)
 	}
 	f.Close()
-	for _, path := range []string{"../private.pdf", secret, "link.pdf", "external/private.pdf", "large.pdf", ".", "", "missing.pdf"} {
+	unsafePaths := []string{"../private.pdf", secret, "large.pdf", ".", "", "missing.pdf"}
+	if symlinksCreated {
+		unsafePaths = append(unsafePaths, "link.pdf", "external/private.pdf")
+	}
+	for _, path := range unsafePaths {
 		if _, err := ReadDocumentFile(root, path); err == nil {
 			t.Errorf("unsafe read accepted: %s", path)
 		}

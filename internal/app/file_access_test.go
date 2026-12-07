@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"runtime"
+	"testing"
+
 	"github.com/0cv/herdr-mobile-relay/internal/deviceauth"
 	"github.com/0cv/herdr-mobile-relay/internal/protocol"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
-	"testing"
 )
 
 func TestFilesystemReadAuthorizationIsDefaultOffAndRecheckedOnEveryRead(t *testing.T) {
@@ -40,6 +42,15 @@ func TestFilesystemReadAuthorizationIsDefaultOffAndRecheckedOnEveryRead(t *testi
 	}
 	if got, err := root("workspace"); err != nil || got != "/workspace" {
 		t.Fatal("opt-in silently expanded workspace scope")
+	}
+	if runtime.GOOS == "windows" {
+		for _, badCwd := range []string{"/", `\`} {
+			for _, scope := range []string{"", "workspace"} {
+				if _, err := fileReadRootFor(badCwd, scope, true); err == nil {
+					t.Fatalf("windows workspace scope accepted sentinel root %q for scope %q", badCwd, scope)
+				}
+			}
+		}
 	}
 	wrong := identity
 	wrong.DeviceID = "different-device"

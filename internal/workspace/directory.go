@@ -68,18 +68,15 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 	if limit < 1 || limit > maxDirectoryPage || len(cursor) > 4096 || len(path) > 2048 {
 		return DirectoryPage{}, publicError("Invalid directory page request")
 	}
-	root, err := openWorkspace(workspace)
+	if isVirtualFilesystemRoot(workspace) && path == "" {
+		return listVirtualFilesystemDrives(ctx, cursor, limit)
+	}
+	target, err := openReadTarget(workspace, path, true)
 	if err != nil {
 		return DirectoryPage{}, err
 	}
-	defer root.Close()
-	if path != "" {
-		path, err = safePath(path)
-		if err != nil {
-			return DirectoryPage{}, err
-		}
-	}
-	openPath := path
+	defer target.Close()
+	openPath := target.relPath
 	if openPath == "" {
 		openPath = "."
 	}
@@ -87,12 +84,12 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 	prefix := ""
 	for _, part := range strings.Split(openPath, "/") {
 		prefix = filepath.Join(prefix, part)
-		info, err := root.root.Lstat(prefix)
+		info, err := target.root.root.Lstat(prefix)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return DirectoryPage{}, publicError("Workspace directory is unavailable or is a symbolic link")
 		}
 	}
-	dir, err := root.root.Open(openPath)
+	dir, err := target.root.root.Open(openPath)
 	if err != nil {
 		return DirectoryPage{}, publicError("Workspace directory could not be opened")
 	}
@@ -101,7 +98,7 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 	if err != nil || !before.IsDir() {
 		return DirectoryPage{}, publicError("Workspace directory is unavailable")
 	}
-	revision := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d", root.path, path, before.ModTime().UnixNano(), before.Size())))
+	revision := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d", target.root.path, target.responsePath, before.ModTime().UnixNano(), before.Size())))
 	var afterEntry TreeEntry
 	if cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
@@ -111,7 +108,7 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 		}
 		afterEntry = TreeEntry{Name: value.Name, Kind: value.Kind}
 	}
-	page := DirectoryPage{Root: root.path, Path: path, Entries: []TreeEntry{}, Revision: revision}
+	page := DirectoryPage{Root: target.displayRoot, Path: target.responsePath, Entries: []TreeEntry{}, Revision: revision}
 	next := &directoryHeap{}
 	scanned := 0
 	for {
@@ -140,7 +137,11 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 			if info.IsDir() {
 				kind = "directory"
 			}
-			item := TreeEntry{Path: filepath.ToSlash(filepath.Join(path, entry.Name())), Name: entry.Name(), Kind: kind, Size: info.Size()}
+			entryPath := entry.Name()
+			if target.responsePath != "" {
+				entryPath = target.responsePath + "/" + entry.Name()
+			}
+			item := TreeEntry{Path: entryPath, Name: entry.Name(), Kind: kind, Size: info.Size()}
 			page.Total++
 			if cursor != "" && !directoryLess(afterEntry, item) {
 				continue
@@ -156,7 +157,7 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 			break
 		}
 	}
-	after, err := root.root.Lstat(openPath)
+	after, err := target.root.root.Lstat(openPath)
 	if ctx.Err() != nil || err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
 		return DirectoryPage{}, publicError("Directory changed while reading; refresh this directory")
 	}

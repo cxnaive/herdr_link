@@ -2,12 +2,30 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func createTestSymlink(t *testing.T, target, link string) bool {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err == nil {
+		return true
+	}
+	// On non-elevated Windows hosts without Developer Mode, symlink creation
+	// fails with ERROR_PRIVILEGE_NOT_HELD (1314). Keep all other errors fatal.
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		return false
+	}
+	t.Fatal(err)
+	return false
+}
 
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -38,9 +56,7 @@ func TestWorkspaceFileReadsStayInsideRoot(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	writeTestFile(t, filepath.Join(root, "src", "main.go"), "package main\n")
 	writeTestFile(t, outside, "secret\n")
-	if err := os.Symlink(outside, filepath.Join(root, "linked.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkCreated := createTestSymlink(t, outside, filepath.Join(root, "linked.txt"))
 
 	preview, err := ReadFile(root, "src/main.go")
 	if err != nil {
@@ -49,7 +65,11 @@ func TestWorkspaceFileReadsStayInsideRoot(t *testing.T) {
 	if preview.Kind != "text" || preview.Text != "package main\n" {
 		t.Fatalf("preview = %#v", preview)
 	}
-	for _, path := range []string{"../outside.txt", "/etc/passwd", "linked.txt"} {
+	unsafePaths := []string{"../outside.txt", "/etc/passwd"}
+	if symlinkCreated {
+		unsafePaths = append(unsafePaths, "linked.txt")
+	}
+	for _, path := range unsafePaths {
 		if _, err := ReadFile(root, path); err == nil {
 			t.Fatalf("ReadFile(%q) escaped or followed a symlink", path)
 		}
@@ -59,9 +79,11 @@ func TestWorkspaceFileReadsStayInsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range tree.Entries {
-		if entry.Path == "linked.txt" {
-			t.Fatal("workspace tree exposed a symlink")
+	if symlinkCreated {
+		for _, entry := range tree.Entries {
+			if entry.Path == "linked.txt" {
+				t.Fatal("workspace tree exposed a symlink")
+			}
 		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -32,39 +31,25 @@ type DownloadFile struct {
 	ChunkSHA256      string `json:"chunk_sha256,omitempty"`
 }
 
-func downloadRevision(info os.FileInfo) string {
+func downloadRevision(file *os.File, info os.FileInfo) string {
 	// Include inode and change time where available, not access time (reads change it).
 	identity := fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
-	sys := reflect.ValueOf(info.Sys())
-	if sys.Kind() == reflect.Pointer && !sys.IsNil() {
-		sys = sys.Elem()
-	}
-	if sys.Kind() == reflect.Struct {
-		for _, key := range []string{"Dev", "Ino", "Ctim", "Ctimespec", "Ctime", "Ctimensec"} {
-			if field := sys.FieldByName(key); field.IsValid() && field.CanInterface() {
-				identity += fmt.Sprintf(":%s=%v", key, field.Interface())
-			}
-		}
-	}
+	identity += downloadRevisionPlatformIdentity(file, info)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 }
 
 func ReadDownloadChunk(workspace, path, cursor, expected string, metadata bool) (DownloadFile, error) {
-	root, err := openWorkspace(workspace)
+	target, err := openReadTarget(workspace, path, false)
 	if err != nil {
 		return DownloadFile{}, err
 	}
-	defer root.Close()
-	path, err = safePath(path)
-	if err != nil {
-		return DownloadFile{}, err
-	}
-	file, info, err := root.regularFile(path)
+	defer target.Close()
+	file, info, err := target.root.regularFile(target.relPath)
 	if err != nil {
 		return DownloadFile{}, err
 	}
 	defer file.Close()
-	revision := downloadRevision(info)
+	revision := downloadRevision(file, info)
 	offset := int64(0)
 	if metadata {
 		if cursor != "" || expected != "" {
@@ -117,7 +102,7 @@ func ReadDownloadChunk(workspace, path, cursor, expected string, metadata bool) 
 			reason = "文本超过 1 MiB 预览限制；仍可下载或分享原文件"
 		}
 	}
-	result := DownloadFile{Path: path, MediaType: media, Kind: kind, Size: info.Size(), ReadOnly: true, PreviewAvailable: preview, PreviewReason: reason, DownloadRevision: revision, MetadataOnly: metadata, Offset: offset}
+	result := DownloadFile{Path: target.responsePath, MediaType: media, Kind: kind, Size: info.Size(), ReadOnly: true, PreviewAvailable: preview, PreviewReason: reason, DownloadRevision: revision, MetadataOnly: metadata, Offset: offset}
 	if !metadata {
 		data := make([]byte, min(int64(DocumentChunkBytes), info.Size()-offset))
 		n, err := file.ReadAt(data, offset)
@@ -131,7 +116,7 @@ func ReadDownloadChunk(workspace, path, cursor, expected string, metadata bool) 
 		}
 	}
 	after, err := file.Stat()
-	if err != nil || downloadRevision(after) != revision {
+	if err != nil || downloadRevision(file, after) != revision {
 		return DownloadFile{}, publicError("File changed during download; reopen it")
 	}
 	return result, nil

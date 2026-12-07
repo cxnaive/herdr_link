@@ -2,6 +2,9 @@ package app
 
 import (
 	"errors"
+	"runtime"
+	"strings"
+
 	"github.com/0cv/herdr-mobile-relay/internal/protocol"
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
 )
@@ -26,6 +29,12 @@ func (s *Server) fileReadRoot(client *transport.ClientConn, inbound protocol.Inb
 func fileReadRootFor(cwd, scope string, allowed bool) (string, error) {
 	switch scope {
 	case "", "workspace":
+		if runtime.GOOS == "windows" {
+			trimmed := strings.TrimSpace(cwd)
+			if trimmed == "/" || trimmed == `\` {
+				return "", errors.New("Workspace path is unavailable")
+			}
+		}
 		return cwd, nil
 	case "filesystem":
 		if allowed {
