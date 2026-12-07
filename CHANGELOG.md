@@ -5,6 +5,19 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-08
+
+### Added
+- Standalone plain terminal creation (`terminal_create` / capability `terminal_create_v1`) across Relay, Desktop, and Android: create a shell terminal tab directly inside any primary workspace without launching an AI Agent, with automatic selection and opening on completion.
+- Adaptive mobile Markdown tables and fenced code blocks on Android across conversations, document reviews, and workspace previews: content-aware column widths, frozen first column for wide tables, Row-as-Card view toggle, a full-screen 4-quadrant sticky-header viewer with safe in-dialog 90° rotation, and horizontally scrollable code blocks with one-tap copy.
+
+### Changed
+- Cache desktop conversation timeline blocks, message image references, search filters, formatted tool values, and file previews, replace the O(N²) 1 MiB history truncation loop with exact binary search, and offload encrypted history cache writes off the UI thread — cutting long-session scrolling build latency by ~80× and eliminating per-frame GC stalls across Windows, Linux, and macOS.
+
+### Fixed
+- Fix native desktop terminal disconnections during command output and shell transitions: add outbound send-buffer backpressure (`PushWait` / `SendBackpressured`) with reserved control-message headroom on Relay, replace the 32-frame client channel with a bounded 2048-frame / 4 MiB coalescing queue, anchor active terminal streams to the live PTY (`server_session_id + pane_id + terminal_id`) instead of tearing them down on `cwd`, `Agent`, `SessionID`, or Codex `BindingEpoch` changes, remove per-keystroke synchronous `PaneGet` IPC calls, handle `herdr_status` capability updates on desktop, preserve real disconnect reasons, and auto-connect cleanly when entering terminal view.
+- Support Oh My Pi (`omp`) 19.4+ (`composer.shape: claude` titled top rule and `❯` prompt) for attention classification, dialog stripping, and `/copy` extraction, plus Windows OMP session-root tests.
+
 ## [0.3.6] - 2026-12-07
 
 ### Fixed
