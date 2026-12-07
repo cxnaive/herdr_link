@@ -5,6 +5,14 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-07
+
+### Fixed
+- Read Antigravity (`agy`) and Codex conversation history on native Windows Relay by formatting read-only SQLite file URIs with an empty authority (`file:///C:/...`) and normalizing Windows verbatim drive paths (`\\?\C:\...`) in Codex rollout indexes while continuing to reject UNC and device paths.
+- Speed up Windows Codex writer-lock verification and eliminate duplicate standalone observation passes, replacing full `.codex\thread-writer-locks` scans with per-process handle/file-ID pre-filtering so Windows Relay reporting responsiveness and CPU usage match Linux.
+- Support Windows drive-rooted file browsing and preview/download across Relay and clients: when `file_scope` is `filesystem`, Windows Relay exposes a virtual `/` drive root (`C:`, `D:`, ...) with descriptor-rooted (`os.Root`) confinement per drive, preserves requested client paths, returns slash-prefixed directory roots for workspace listings, and includes NTFS change time and file index in download revisions.
+- Support Windows drive paths (`D:\...`, `file:///C:/...`) and Windows Agent working directories in Android and desktop file links, inline citations, image previews, directory jump controls, and read-only path displays while keeping workspace containment fail-closed.
+
 ## [0.3.5] - 2026-12-02
 
 ### Fixed
