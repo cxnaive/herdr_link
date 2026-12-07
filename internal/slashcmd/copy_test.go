@@ -231,6 +231,50 @@ func TestOMPCopyProfileRecognizesLegacyRoundedComposer(t *testing.T) {
 	}
 }
 
+func TestOMPCopyProfileRecognizesTitledRuleClaudeComposer(t *testing.T) {
+	profile, ok := CopyProfileFor("omp", "")
+	if !ok {
+		t.Fatal("missing OMP copy profile")
+	}
+	idle := "已完成梳理。\n" +
+		"──────────────────────────────────────── 📖 READ: 阅读项目结构与实现 ─\n" +
+		"❯\n" +
+		"──────────────────────────────────────────────────────────────────────\n" +
+		" π · ◒ Gemini-4-Argon · 📁 D:\\platform · ⑂ main *110 ?221 · ◫ 3.8%/1M ⟲\n"
+	if got, found := profile.ComposerText(idle); !found || got != "" {
+		t.Fatalf("ComposerText(idle) = (%q, %v), want (\"\", true)", got, found)
+	}
+	if !profile.ComposerReady(idle) {
+		t.Fatal("ComposerReady(idle) = false, want true")
+	}
+
+	narrowIdle := "──── 📖 READ: 较长会话标题在窄终端下只剩少量左侧横线 ─\n" +
+		"❯ \n" +
+		"──────────────────────────────────────────────────────────\n" +
+		" π · ◒ Gemini-4-Argon · 📁 D:\\platform · ◫ 3.8%/1M ⟲\n"
+	if !profile.ComposerReady(narrowIdle) {
+		t.Fatal("ComposerReady(narrowIdle) = false, want true")
+	}
+
+	copyTyped := strings.Replace(idle, "\n❯\n", "\n❯ /copy\n", 1)
+	if got, found := profile.ComposerText(copyTyped); !found || got != "/copy" {
+		t.Fatalf("ComposerText(/copy) = (%q, %v), want (\"/copy\", true)", got, found)
+	}
+
+	menu := "──────────────────────────────────────── 📖 READ: 阅读项目结构与实现 ─\n" +
+		"❯ /copy\n" +
+		"──────────────────────────────────────────────────────────────────────\n" +
+		"  copy  Pick text or code from the conversation to copy\n"
+	if !profile.MenuOpen(menu) {
+		t.Fatal("MenuOpen() rejected OMP 19.4 `❯ /copy` menu")
+	}
+
+	draft := strings.Replace(idle, "\n❯\n", "\n❯ user draft prompt\n", 1)
+	if profile.ComposerReady(draft) {
+		t.Fatal("ComposerReady(draft) = true, want false for non-empty user draft")
+	}
+}
+
 func TestQoderMenuOpenRequiresCurrentComposer(t *testing.T) {
 	profile, ok := CopyProfileFor("qoder", "")
 

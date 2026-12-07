@@ -2,12 +2,29 @@ package slashcmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func requireTestSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err == nil {
+		return
+	}
+	// On non-elevated Windows hosts without Developer Mode, symlink creation
+	// fails with ERROR_PRIVILEGE_NOT_HELD (1314). Keep all other errors fatal.
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skipf("symlinks unavailable on non-elevated Windows host: %v", err)
+	}
+	t.Fatal(err)
+}
 
 // ompFixture builds an isolated home + repo pair for omp discovery tests.
 type ompFixture struct {
@@ -377,9 +394,7 @@ func TestOMPFollowsContainedSymlinkedSkillDirectory(t *testing.T) {
 	writeFile(t, filepath.Join(real, "SKILL.md"), "---\nname: deploy\ndescription: Ship it\n---\n")
 	skillsDir := filepath.Join(f.repo, ".omp", "skills")
 	mkdirAll(t, skillsDir)
-	if err := os.Symlink(filepath.Join("..", "..", ".skill-store", "deploy"), filepath.Join(skillsDir, "deploy")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
+	requireTestSymlink(t, filepath.Join("..", "..", ".skill-store", "deploy"), filepath.Join(skillsDir, "deploy"))
 
 	if _, ok := commandByName(f.catalog(f.repo), "/skill:deploy"); !ok {
 		t.Fatal("a skill directory symlinked within the project must be followed")
@@ -538,9 +553,7 @@ func TestOMPRejectsProjectSkillMetadataSymlinkEscapingRoot(t *testing.T) {
 	writeFile(t, external, "---\nname: leaked\ndescription: Outside the project\n---\n")
 	skillDir := filepath.Join(f.repo, ".omp", "skills", "leaked")
 	mkdirAll(t, skillDir)
-	if err := os.Symlink(external, filepath.Join(skillDir, "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, external, filepath.Join(skillDir, "SKILL.md"))
 
 	if _, ok := commandByName(f.catalog(f.repo), "/skill:leaked"); ok {
 		t.Fatal("project skill metadata symlinked outside the project root was exposed")

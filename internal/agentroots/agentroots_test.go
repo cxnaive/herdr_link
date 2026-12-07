@@ -1,13 +1,36 @@
 package agentroots
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func absFixturePath(t *testing.T, elems ...string) string {
+	t.Helper()
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	return filepath.Join(append([]string{root}, elems...)...)
+}
+
+func requireTestSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err == nil {
+		return
+	}
+	// On non-elevated Windows hosts without Developer Mode, symlink creation
+	// fails with ERROR_PRIVILEGE_NOT_HELD (1314). Keep all other errors fatal.
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skipf("symlinks unavailable on non-elevated Windows host: %v", err)
+	}
+	t.Fatal(err)
+}
 
 // clearAllEnv resets every environment variable agentroots reads, so a
 // developer's shell exports (or a previous subtest) cannot leak into the
@@ -37,9 +60,10 @@ func TestClaudeRoots(t *testing.T) {
 	t.Run("single env var still honoured", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv("CLAUDE_CONFIG_DIR", "/a")
+		a := absFixturePath(t, "a")
+		t.Setenv("CLAUDE_CONFIG_DIR", a)
 		want := []string{
-			filepath.Join("/a", "projects"),
+			filepath.Join(a, "projects"),
 			filepath.Join(home, ".claude", "projects"),
 		}
 		if got := Claude(home); !slices.Equal(got, want) {
@@ -50,11 +74,13 @@ func TestClaudeRoots(t *testing.T) {
 	t.Run("list env adds and comes first", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(ClaudeListEnv, "/x")
-		t.Setenv("CLAUDE_CONFIG_DIR", "/a")
+		x := absFixturePath(t, "x")
+		a := absFixturePath(t, "a")
+		t.Setenv(ClaudeListEnv, x)
+		t.Setenv("CLAUDE_CONFIG_DIR", a)
 		want := []string{
-			filepath.Join("/x", "projects"),
-			filepath.Join("/a", "projects"),
+			filepath.Join(x, "projects"),
+			filepath.Join(a, "projects"),
 			filepath.Join(home, ".claude", "projects"),
 		}
 		if got := Claude(home); !slices.Equal(got, want) {
@@ -65,10 +91,12 @@ func TestClaudeRoots(t *testing.T) {
 	t.Run("multi entry list keeps order", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(ClaudeListEnv, strings.Join([]string{"/x", "/y"}, string(os.PathListSeparator)))
+		x := absFixturePath(t, "x")
+		y := absFixturePath(t, "y")
+		t.Setenv(ClaudeListEnv, strings.Join([]string{x, y}, string(os.PathListSeparator)))
 		want := []string{
-			filepath.Join("/x", "projects"),
-			filepath.Join("/y", "projects"),
+			filepath.Join(x, "projects"),
+			filepath.Join(y, "projects"),
 			filepath.Join(home, ".claude", "projects"),
 		}
 		if got := Claude(home); !slices.Equal(got, want) {
@@ -79,10 +107,11 @@ func TestClaudeRoots(t *testing.T) {
 	t.Run("de-duplication of list entry against single var", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(ClaudeListEnv, "/a")
-		t.Setenv("CLAUDE_CONFIG_DIR", "/a")
+		a := absFixturePath(t, "a")
+		t.Setenv(ClaudeListEnv, a)
+		t.Setenv("CLAUDE_CONFIG_DIR", a)
 		want := []string{
-			filepath.Join("/a", "projects"),
+			filepath.Join(a, "projects"),
 			filepath.Join(home, ".claude", "projects"),
 		}
 		if got := Claude(home); !slices.Equal(got, want) {
@@ -103,10 +132,12 @@ func TestClaudeRoots(t *testing.T) {
 	t.Run("blank and whitespace-only entries are skipped", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(ClaudeListEnv, strings.Join([]string{"/x", "", "  ", "/y"}, string(os.PathListSeparator)))
+		x := absFixturePath(t, "x")
+		y := absFixturePath(t, "y")
+		t.Setenv(ClaudeListEnv, strings.Join([]string{x, "", "  ", y}, string(os.PathListSeparator)))
 		want := []string{
-			filepath.Join("/x", "projects"),
-			filepath.Join("/y", "projects"),
+			filepath.Join(x, "projects"),
+			filepath.Join(y, "projects"),
 			filepath.Join(home, ".claude", "projects"),
 		}
 		if got := Claude(home); !slices.Equal(got, want) {
@@ -119,9 +150,9 @@ func TestQoderRoots(t *testing.T) {
 	t.Run("no single var override", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv("CLAUDE_CONFIG_DIR", "/should-not-affect-qoder")
-		t.Setenv("CODEX_HOME", "/also-should-not-affect-qoder")
-		t.Setenv("PI_CODING_AGENT_DIR", "/nor-this")
+		t.Setenv("CLAUDE_CONFIG_DIR", absFixturePath(t, "should-not-affect-qoder"))
+		t.Setenv("CODEX_HOME", absFixturePath(t, "also-should-not-affect-qoder"))
+		t.Setenv("PI_CODING_AGENT_DIR", absFixturePath(t, "nor-this"))
 		want := []string{filepath.Join(home, ".qoder", "projects")}
 		if got := Qoder(home); !slices.Equal(got, want) {
 			t.Fatalf("Qoder(%q) = %v, want %v (single-dir env vars must not affect Qoder)", home, got, want)
@@ -131,9 +162,10 @@ func TestQoderRoots(t *testing.T) {
 	t.Run("home default and list env", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(QoderListEnv, "/q")
+		q := absFixturePath(t, "q")
+		t.Setenv(QoderListEnv, q)
 		want := []string{
-			filepath.Join("/q", "projects"),
+			filepath.Join(q, "projects"),
 			filepath.Join(home, ".qoder", "projects"),
 		}
 		if got := Qoder(home); !slices.Equal(got, want) {
@@ -143,6 +175,9 @@ func TestQoderRoots(t *testing.T) {
 }
 
 func TestCodexRootsAndHomes(t *testing.T) {
+	c := absFixturePath(t, "c")
+	c1 := absFixturePath(t, "c1")
+	c2 := absFixturePath(t, "c2")
 	scenarios := []struct {
 		name  string
 		setup func(t *testing.T)
@@ -158,20 +193,20 @@ func TestCodexRootsAndHomes(t *testing.T) {
 		{
 			name: "CODEX_HOME override",
 			setup: func(t *testing.T) {
-				t.Setenv("CODEX_HOME", "/c")
+				t.Setenv("CODEX_HOME", c)
 			},
 			want: func(home string) []string {
-				return []string{"/c", filepath.Join(home, ".codex")}
+				return []string{c, filepath.Join(home, ".codex")}
 			},
 		},
 		{
 			name: "list env adds and comes first",
 			setup: func(t *testing.T) {
-				t.Setenv(CodexListEnv, "/c1")
-				t.Setenv("CODEX_HOME", "/c2")
+				t.Setenv(CodexListEnv, c1)
+				t.Setenv("CODEX_HOME", c2)
 			},
 			want: func(home string) []string {
-				return []string{"/c1", "/c2", filepath.Join(home, ".codex")}
+				return []string{c1, c2, filepath.Join(home, ".codex")}
 			},
 		},
 	}
@@ -226,13 +261,14 @@ func TestOMPAndPiRoots(t *testing.T) {
 	t.Run("shared single var, distinct base", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv("PI_CODING_AGENT_DIR", "/shared")
+		shared := absFixturePath(t, "shared")
+		t.Setenv("PI_CODING_AGENT_DIR", shared)
 		wantPi := []string{
-			filepath.Join("/shared", "sessions"),
+			filepath.Join(shared, "sessions"),
 			filepath.Join(home, ".pi", "agent", "sessions"),
 		}
 		wantOMP := []string{
-			filepath.Join("/shared", "sessions"),
+			filepath.Join(shared, "sessions"),
 			filepath.Join(home, ".omp", "agent", "sessions"),
 		}
 		if got := Pi(home); !slices.Equal(got, wantPi) {
@@ -246,14 +282,16 @@ func TestOMPAndPiRoots(t *testing.T) {
 	t.Run("independent list vars", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(PiListEnv, "/pi-profile")
-		t.Setenv(OMPListEnv, "/omp-profile")
+		piProfile := absFixturePath(t, "pi-profile")
+		ompProfile := absFixturePath(t, "omp-profile")
+		t.Setenv(PiListEnv, piProfile)
+		t.Setenv(OMPListEnv, ompProfile)
 		wantPi := []string{
-			filepath.Join("/pi-profile", "sessions"),
+			filepath.Join(piProfile, "sessions"),
 			filepath.Join(home, ".pi", "agent", "sessions"),
 		}
 		wantOMP := []string{
-			filepath.Join("/omp-profile", "sessions"),
+			filepath.Join(ompProfile, "sessions"),
 			filepath.Join(home, ".omp", "agent", "sessions"),
 		}
 		if got := Pi(home); !slices.Equal(got, wantPi) {
@@ -274,15 +312,19 @@ func TestOMORootsCoverCurrentStandaloneAndLegacyLayouts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".omo", "settings.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(OMOListEnv, "/relay-root")
-	t.Setenv("OMO_CODING_AGENT_DIR", "/omo-env")
-	t.Setenv("SENPI_CODING_AGENT_DIR", "/senpi-env")
-	t.Setenv("PI_CODING_AGENT_DIR", "/pi-env")
+	relayRoot := absFixturePath(t, "relay-root")
+	omoEnv := absFixturePath(t, "omo-env")
+	senpiEnv := absFixturePath(t, "senpi-env")
+	piEnv := absFixturePath(t, "pi-env")
+	t.Setenv(OMOListEnv, relayRoot)
+	t.Setenv("OMO_CODING_AGENT_DIR", omoEnv)
+	t.Setenv("SENPI_CODING_AGENT_DIR", senpiEnv)
+	t.Setenv("PI_CODING_AGENT_DIR", piEnv)
 	want := []string{
-		filepath.Join("/relay-root", "sessions"),
-		filepath.Join("/omo-env", "sessions"),
-		filepath.Join("/senpi-env", "sessions"),
-		filepath.Join("/pi-env", "sessions"),
+		filepath.Join(relayRoot, "sessions"),
+		filepath.Join(omoEnv, "sessions"),
+		filepath.Join(senpiEnv, "sessions"),
+		filepath.Join(piEnv, "sessions"),
 		filepath.Join(home, ".omo", "agent", "sessions"),
 		filepath.Join(home, ".omo", "sessions"),
 		filepath.Join(home, ".senpi", "agent", "sessions"),
@@ -417,9 +459,7 @@ func TestOMPDiscoversProfileReachedThroughASymlink(t *testing.T) {
 	}
 	target := t.TempDir()
 	link := filepath.Join(home, ".omp", "profiles", "linked")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, link)
 
 	got := OMP(home)
 	want := []string{
@@ -444,9 +484,7 @@ func TestDiscoverySkipsBrokenSymlinksAndFiles(t *testing.T) {
 	if err := os.MkdirAll(profiles, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(home, "nowhere"), filepath.Join(profiles, "broken")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, filepath.Join(home, "nowhere"), filepath.Join(profiles, "broken"))
 	if err := os.WriteFile(filepath.Join(profiles, "afile.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -525,6 +563,9 @@ func TestDiscoveredProfileDedupesAgainstAnIdenticalConfiguredEntry(t *testing.T)
 // A profiles/ directory that cannot be read (permissions, not absence) must
 // degrade to the home default rather than panicking or propagating an error.
 func TestDiscoveryUnreadableProfilesDirIsANoOp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0o000 does not restrict directory reads on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: chmod 0o000 does not block directory reads for root")
 	}
@@ -717,9 +758,10 @@ func TestCursorRoots(t *testing.T) {
 	t.Run("list env adds and comes first", func(t *testing.T) {
 		clearAllEnv(t)
 		home := t.TempDir()
-		t.Setenv(CursorListEnv, "/x/projects")
+		xProjects := absFixturePath(t, "x", "projects")
+		t.Setenv(CursorListEnv, xProjects)
 		want := []string{
-			"/x/projects",
+			xProjects,
 			filepath.Join(home, ".cursor", "projects"),
 		}
 		if got := Cursor(home); !slices.Equal(got, want) {
@@ -736,9 +778,7 @@ func TestProfileCacheRefreshesDanglingSymlinkAfterExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(home, "mounted-profile")
-	if err := os.Symlink(target, filepath.Join(profiles, "mounted")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, filepath.Join(profiles, "mounted"))
 	if got := OMP(home); len(got) != 1 {
 		t.Fatalf("initial roots = %v, want only the home default while target is absent", got)
 	}
@@ -768,10 +808,13 @@ func TestProfileCacheRefreshesDanglingSymlinkAfterExpiry(t *testing.T) {
 func TestHermesDataAndDatabases(t *testing.T) {
 	clearAllEnv(t)
 	home := t.TempDir()
-	t.Setenv(HermesListEnv, strings.Join([]string{"/configured/one", "/configured/two"}, string(os.PathListSeparator)))
-	t.Setenv("HERMES_HOME", "/hermes-home")
+	one := absFixturePath(t, "configured", "one")
+	two := absFixturePath(t, "configured", "two")
+	hermesHome := absFixturePath(t, "hermes-home")
+	t.Setenv(HermesListEnv, strings.Join([]string{one, two}, string(os.PathListSeparator)))
+	t.Setenv("HERMES_HOME", hermesHome)
 
-	wantData := []string{"/configured/one", "/configured/two", "/hermes-home", filepath.Join(home, ".hermes")}
+	wantData := []string{one, two, hermesHome, filepath.Join(home, ".hermes")}
 	if got := HermesData(home); !slices.Equal(got, wantData) {
 		t.Fatalf("HermesData(%q) = %v, want %v", home, got, wantData)
 	}

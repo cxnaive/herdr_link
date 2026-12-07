@@ -2,16 +2,33 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/0cv/herdr-mobile-relay/internal/agentroots"
 	"github.com/0cv/herdr-mobile-relay/internal/conversation"
 )
+
+func requireTestSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err == nil {
+		return
+	}
+	// On non-elevated Windows hosts without Developer Mode, symlink creation
+	// fails with ERROR_PRIVILEGE_NOT_HELD (1314). Keep all other errors fatal.
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skipf("symlinks unavailable on non-elevated Windows host: %v", err)
+	}
+	t.Fatal(err)
+}
 
 // TestMain clears every environment variable agentroots consults before any
 // test in this package runs. Without this, a developer's exported
@@ -445,9 +462,7 @@ func TestOMPSessionPathRejectedSymlinkEscapingEveryRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, link)
 
 	if got := NewResolver(home).SessionName("omp", "/home/user/app", link); got != "" {
 		t.Fatalf("session name = %q, want empty for a symlink escaping every root", got)
@@ -643,9 +658,7 @@ func TestSymlinkedProjectDirectoryIsFoundByItsEncodedName(t *testing.T) {
 	projects := filepath.Join(home, ".claude", "projects")
 	target := filepath.Join(projects, ".store", "dotfiles-app")
 	writeTitleFile(t, filepath.Join(target, "sess-link.jsonl"), "Symlinked project title")
-	if err := os.Symlink(target, filepath.Join(projects, "home-user-app")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, filepath.Join(projects, "home-user-app"))
 
 	if got := NewResolver(home).SessionName("claude", "/home/user/app", "sess-link"); got != "Symlinked project title" {
 		t.Fatalf("session name = %q, want %q from a contained symlinked project directory", got, "Symlinked project title")
@@ -663,9 +676,7 @@ func TestSymlinkedProjectDirectoryIsFoundByItsCwdFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(target, "cwd"), []byte("/home/user/app\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(projects, "not-the-encoded-name")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, filepath.Join(projects, "not-the-encoded-name"))
 
 	if got := NewResolver(home).SessionName("claude", "/home/user/app", "sess-link"); got != "Cwd-matched symlink title" {
 		t.Fatalf("session name = %q, want %q from a contained symlink matched by cwd", got, "Cwd-matched symlink title")
@@ -696,9 +707,7 @@ func TestProjectSessionSymlinkEscapingRootHasNoTitle(t *testing.T) {
 	if err := os.MkdirAll(projects, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(projects, "home-user-app")); err != nil {
-		t.Fatal(err)
-	}
+	requireTestSymlink(t, target, filepath.Join(projects, "home-user-app"))
 	if got := NewResolver(home).SessionName("claude", "/home/user/app", "session"); got != "" {
 		t.Fatalf("session name = %q, want empty for project symlink escaping the transcript root", got)
 	}

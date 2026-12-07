@@ -44,11 +44,8 @@ func currentPanel(text string, pi bool) (body []string, footer string, ok bool) 
 		return
 	}
 
-	if !pi && end >= 1 && ompEmptyComposerBottom.MatchString(strings.TrimSpace(lines[end])) && ompEmptyComposerTop.MatchString(strings.TrimSpace(lines[end-1])) {
-		end -= 2
-		for end >= 0 && strings.TrimSpace(lines[end]) == "" {
-			end--
-		}
+	if !pi {
+		end = stripEmptyOMPComposer(lines, end)
 	}
 	if end < 0 {
 		return
@@ -90,6 +87,33 @@ func currentPanel(text string, pi bool) (body []string, footer string, ok bool) 
 		body = append([]string{strings.TrimSpace(lines[start])}, body...)
 	}
 	return body, footer, true
+}
+
+func stripEmptyOMPComposer(lines []string, end int) int {
+	if end >= 1 && ompEmptyComposerBottom.MatchString(strings.TrimSpace(lines[end])) && ompEmptyComposerTop.MatchString(strings.TrimSpace(lines[end-1])) {
+		end -= 2
+		for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+			end--
+		}
+		return end
+	}
+	// OMP 19.4+ / 0.20 ruled composer (including `composer.shape: claude` with a
+	// titled top rule and bare `❯`). Strip only when the input line is strictly
+	// empty so draft-owned input continues to fail closed.
+	if end >= 3 &&
+		contextUsageStatusPattern.MatchString(strings.TrimSpace(lines[end])) &&
+		terminalRulePattern.MatchString(strings.TrimSpace(lines[end-1])) {
+		inputLine := strings.TrimSpace(lines[end-2])
+		topRule := strings.TrimSpace(lines[end-3])
+		if (inputLine == "" || inputLine == "❯") &&
+			(terminalRulePattern.MatchString(topRule) || ompTitledRulePattern.MatchString(topRule)) {
+			end -= 4
+			for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+				end--
+			}
+		}
+	}
+	return end
 }
 
 func finishCurrent(i *Interaction, text string) *Interaction {

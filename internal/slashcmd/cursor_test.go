@@ -3,7 +3,6 @@ package slashcmd
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -313,7 +312,7 @@ func TestCursorSkipsNonRegularCommandFile(t *testing.T) {
 	mkdirAll(t, dir)
 	writeFile(t, filepath.Join(dir, "real.md"), "# Real\n")
 	pipe := filepath.Join(dir, "pipe.md")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+	if err := mkfifoForTest(pipe, 0o600); err != nil {
 		t.Skipf("fifo unavailable: %v", err)
 	}
 	if err := os.Symlink(pipe, filepath.Join(dir, "linked-pipe.md")); err != nil {

@@ -3,7 +3,6 @@ package slashcmd
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -276,7 +275,7 @@ func TestScanSkillDirDeduplicatesSymlinkToSameSkill(t *testing.T) {
 // *.md would hang a service goroutine permanently.
 func TestWalkNonRegularCommandFileSkipped(t *testing.T) {
 	dir := t.TempDir()
-	if err := syscall.Mkfifo(filepath.Join(dir, "pipe.md"), 0o644); err != nil {
+	if err := mkfifoForTest(filepath.Join(dir, "pipe.md"), 0o644); err != nil {
 		t.Skipf("mkfifo unsupported: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "real.md"), []byte("Real command"), 0o644)

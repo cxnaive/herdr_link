@@ -128,3 +128,33 @@ func TestCurrentPiOMPStockFooterDoesNotHideTheLiveDialog(t *testing.T) {
 		}
 	}
 }
+
+func TestOMP194TitledRuleClaudeComposerIdleAndDialogStripping(t *testing.T) {
+	titledComposer := "\n──────────────────────────────────────── 📖 READ: 阅读项目结构与实现 ─\n❯\n──────────────────────────────────────────────────────────────────────\n π · ◒ Gemini-4-Argon · 📁 D:\\platform · ⑂ main *110 ?221 · ◫ 3.8%/1M ⟲"
+
+	idle := Classify("已完成项目结构梳理。\n"+titledComposer, "omp")
+	if idle.Kind != AttentionChat {
+		t.Fatalf("OMP 19.4 titled composer Classify() = %+v, want AttentionChat", idle)
+	}
+
+	narrowTitledComposer := "\n──── 📖 READ: 较长会话标题在窄终端下只剩少量左侧横线 ─\n❯\n──────────────────────────────────────────────────────────\n π · ◒ Gemini-4-Argon · 📁 D:\\platform · ◫ 3.8%/1M ⟲"
+	if narrowIdle := Classify("done\n"+narrowTitledComposer, "omp"); narrowIdle.Kind != AttentionChat {
+		t.Fatalf("OMP 19.4 narrow titled composer Classify() = %+v, want AttentionChat", narrowIdle)
+	}
+
+	frame := currentFrame(t, "omp-approval")
+	before := Classify(frame, "omp").Interaction
+	after := Classify(frame+titledComposer, "omp").Interaction
+	if before == nil || after == nil || before.ID != after.ID {
+		t.Fatalf("OMP 19.4 titled composer hid live approval dialog: before=%+v after=%+v", before, after)
+	}
+
+	// Non-empty draft inside the composer must fail closed and not expose the dialog.
+	draftComposer := strings.Replace(titledComposer, "\n❯\n", "\n❯ keep this draft\n", 1)
+	if c := Classify(frame+draftComposer, "omp"); c.Interaction != nil {
+		t.Fatalf("draft-owned OMP 19.4 composer unexpectedly exposed dialog: %+v", c.Interaction)
+	}
+	if c := Classify(frame+titledComposer+"\nnew output", "omp"); c.Interaction != nil {
+		t.Fatalf("trailing output after OMP 19.4 composer resurrected dialog: %+v", c.Interaction)
+	}
+}

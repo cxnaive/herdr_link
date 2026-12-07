@@ -110,6 +110,7 @@ var (
 	openCodeInputPromptPattern = regexp.MustCompile(`(?i)\bask anything\.\.\.`)
 	contextUsageStatusPattern  = regexp.MustCompile(`(?i)\d+(?:\.\d+)?%/\d+[km]\b`)
 	terminalRulePattern        = regexp.MustCompile(`^[─━═_—]{8,}$`)
+	ompTitledRulePattern       = regexp.MustCompile(`^[─━═]{4,}\s+\S.*[─━═]$`)
 )
 
 // Classify determines what, if anything, the live control region is asking
@@ -729,13 +730,14 @@ func normalInputPrompt(text, agent string) bool {
 	return false
 }
 
-// ompInputFramePrompt detects omp's idle composer: a bare input line between
-// two full-width rules, with the context-usage status line at the bottom.
+// ompInputFramePrompt detects omp's idle composer: a bare or `❯` input line
+// between two full-width rules (the top rule may embed a session title in
+// OMP 19.4+), with the context-usage status line at the bottom.
 func ompInputFramePrompt(lines []string, agent string) bool {
 	if !ompAskAgent(agent) {
 		return false
 	}
-	return ruleFramedStatusPrompt(lines)
+	return ruleFramedStatusPrompt(lines, true)
 }
 
 func piInputFramePrompt(lines []string, agent string) bool {
@@ -743,10 +745,10 @@ func piInputFramePrompt(lines []string, agent string) bool {
 	if agent != "pi" && !strings.HasPrefix(agent, "pi-") {
 		return false
 	}
-	return ruleFramedStatusPrompt(lines)
+	return ruleFramedStatusPrompt(lines, false)
 }
 
-func ruleFramedStatusPrompt(lines []string) bool {
+func ruleFramedStatusPrompt(lines []string, allowTitledTopRule bool) bool {
 	last := len(lines) - 1
 	for last >= 0 && lines[last] == "" {
 		last--
@@ -754,13 +756,18 @@ func ruleFramedStatusPrompt(lines []string) bool {
 	if last < 1 || !contextUsageStatusPattern.MatchString(lines[last]) {
 		return false
 	}
-	rules := 0
+	bottomRule := -1
 	for index := last - 1; index >= 0 && index >= last-6; index-- {
-		if !terminalRulePattern.MatchString(lines[index]) {
-			continue
+		if terminalRulePattern.MatchString(lines[index]) {
+			bottomRule = index
+			break
 		}
-		rules++
-		if rules == 2 {
+	}
+	if bottomRule < 1 {
+		return false
+	}
+	for index := bottomRule - 1; index >= 0 && index >= last-6; index-- {
+		if terminalRulePattern.MatchString(lines[index]) || (allowTitledTopRule && ompTitledRulePattern.MatchString(lines[index])) {
 			return true
 		}
 	}

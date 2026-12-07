@@ -77,7 +77,7 @@ jobs:
           }
           git -c core.safecrlf=false diff --exit-code -- '*.go' ':!:desktop/**'
           if ($LASTEXITCODE -ne 0) { throw 'Run gofmt before committing.' }
-          go vet ./cmd/herdr-mobile-relay ./cmd/herdr-gateway ./internal/localipc ./internal/privatepath ./internal/processjob ./tests/windows
+          go vet ./cmd/herdr-mobile-relay ./cmd/herdr-gateway ./internal/localipc ./internal/privatepath ./internal/processjob ./internal/question ./internal/slashcmd ./internal/copyresponse ./internal/agentroots ./internal/session ./tests/windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows vet failed.' }
           Get-ChildItem deploy/windows-relay/*.ps1,scripts/package-windows-relay.ps1 | ForEach-Object {
             $tokens = $null; $parseErrors = $null
@@ -94,10 +94,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows fixture Gateway build failed.' }
       - name: Windows pipe, ACL and process-tree tests
         run: |
-          go test -count=1 -timeout=90s ./internal/localipc ./internal/privatepath ./internal/processjob ./internal/sqliteexec ./internal/workspace
-          if ($LASTEXITCODE -ne 0) { throw 'Windows platform boundary, SQLite or workspace tests failed.' }
-          go test -count=1 -timeout=90s -run '^(TestAgy|TestCodexIndex)' ./internal/conversation
-          if ($LASTEXITCODE -ne 0) { throw 'Windows Agy/Codex conversation reader tests failed.' }
+          go test -count=1 -timeout=90s ./internal/localipc ./internal/privatepath ./internal/processjob ./internal/sqliteexec ./internal/workspace ./internal/question ./internal/copyresponse ./internal/agentroots
+          if ($LASTEXITCODE -ne 0) { throw 'Windows platform boundary, SQLite, workspace, question, copyresponse or agentroots tests failed.' }
+          go test -count=1 -timeout=90s -run '^(TestAgy|TestCodexIndex|TestOMP)' ./internal/conversation
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Agy/Codex/OMP conversation reader tests failed.' }
+          go test -count=1 -timeout=90s -run '^(TestCopy|TestOMPCopy|TestOMPBuiltin|TestDefaultOMP|TestParseOMP|TestSplitOMP|TestOMPFollows|TestOMPRejects|TestOMPActiveProfile|TestOMPInactiveProfile|TestOMPDiscovers|TestOMPProject|TestOMPCustom)' ./internal/slashcmd
+          if ($LASTEXITCODE -ne 0) { throw 'Windows slashcmd copy or OMP discovery tests failed.' }
+          go test -count=1 -timeout=90s -run '^(TestOMP|TestLegacyPiCodingAgentDir|TestProfileCreatedAfterTheResolver)' ./internal/session
+          if ($LASTEXITCODE -ne 0) { throw 'Windows OMP session resolver tests failed.' }
           go test -count=1 -timeout=90s -run '^(TestWindowsCodex|TestCodexTitleLayoutRequiresExplicitNativeArgs|TestFilesystemReadAuthorization)' ./internal/app
           if ($LASTEXITCODE -ne 0) { throw 'Windows Codex ownership or file access tests failed.' }
           go test -count=1 ./internal/coordinator -run '^(TestProjectCwd|TestWindowsPowerShellCodexTitleArgv|TestCodexTitleArgvAcrossPlatforms|TestAdvertisedLaunchDefaultsMatchEffectiveArgsAndAreIndependent)'
