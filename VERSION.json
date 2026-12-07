@@ -30,87 +30,87 @@
     "signed": false
   },
   "release": {
-    "version": "0.3.5",
-    "tag": "v0.3.5",
-    "source_commit": "e51cb475705deddebf3b73b7c8b1b21934ddfc92",
-    "build_run_id": 46853693387,
-    "release_id": 466097638,
+    "version": "0.3.6",
+    "tag": "v0.3.6",
+    "source_commit": "044d32ba7b519c00bcca2e2f3efe4c313b09d004",
+    "build_run_id": 47747075883,
+    "release_id": 471805490,
     "assets": {
+      "herdr-link-android-0.3.6-x86_64.apk": {
+        "size": 37186222,
+        "digest": "sha256:aaafc57fe956557246f37ea0620ec5cd00ef2b7cb072d0e0bb90594204eeee98"
+      },
+      "herdr-link-relay-0.3.6-linux-amd64.tar.gz": {
+        "size": 11384264,
+        "digest": "sha256:67d5155ab6c89d3a1a986a4dfcafe835ba775f22a5adeb2b474f9f7fa9ece42d"
+      },
+      "herdr-link-desktop-0.3.6-linux-amd64.deb": {
+        "size": 11818156,
+        "digest": "sha256:7f97660489de3d88a95ecb935793dc11e6c55e65ebeb0537470b5e47ea2d1cba"
+      },
+      "herdr-link-desktop-0.3.6-linux-arm64.tar.gz": {
+        "size": 10793614,
+        "digest": "sha256:cce42ef7b348cc54f6f59d715bfb24a7826af10237df136fe013a8db941d1904"
+      },
+      "herdr-link-desktop-0.3.6-linux-amd64-install.sh": {
+        "size": 7354,
+        "digest": "sha256:deb1b3da5e38ff92e5c302a5d2ef2651098c4701f71b0acdaee688f146960be0"
+      },
+      "herdr-link-relay-0.3.6-windows-amd64.zip": {
+        "size": 11735512,
+        "digest": "sha256:2029061e297842b990abf5b7308311d3f7f1731f12a101742dc6c98eb4a40904"
+      },
+      "herdr-link-gateway-0.3.6-linux-amd64.tar.gz": {
+        "size": 3445031,
+        "digest": "sha256:fd03b8950573142c6d661081f39375e0062554760f274261a15d293c19e8e53a"
+      },
+      "herdr-link-relay-0.3.6-linux-arm64.tar.gz": {
+        "size": 10570841,
+        "digest": "sha256:6c0d92425f05aa50b83df14887424a226ae30b57f66311698881af7aa7f9edd8"
+      },
       "INSTALL.md": {
         "size": 4725,
-        "digest": "sha256:8023f0208e61d9587579de4658fcba8b55a28e20310a0f6e98f2daf0df2a2711"
+        "digest": "sha256:5247af2dbe1b4af3652892cbe9d9b0ddfd13cd722312dd7fabb2899609396001"
       },
-      "herdr-link-desktop-0.3.5-linux-amd64.tar.gz": {
-        "size": 11807657,
-        "digest": "sha256:6413113684bdd6ca6d659436053488109933e2dcb3231c72ed9cc5400cf4c30e"
+      "herdr-link-android-0.3.6-arm64-v8a.apk": {
+        "size": 32238266,
+        "digest": "sha256:b939118b931895a88c89017fc4ebcc6e4bdee69cbaf7006ffc95bfaff9533bde"
       },
-      "herdr-link-android-0.3.5-armeabi-v7a.apk": {
-        "size": 25254594,
-        "digest": "sha256:9658516608fd5263941b0861330299962f1b741a97487b8bd22cbac03e0f224e"
+      "herdr-link-desktop-0.3.6-macos-universal.dmg": {
+        "size": 17228288,
+        "digest": "sha256:17ee2618234a6691fa2571be8bfe99a1b33b8a59d3e861b550984bb69bb37738"
       },
-      "herdr-link-android-0.3.5-x86_64.apk": {
-        "size": 37169838,
-        "digest": "sha256:b7025822f25e4497a1aa5b6656b7b55c14c2a4ffa7c746c9a8377e4733c6afaf"
-      },
-      "herdr-link-relay-0.3.5-windows-amd64.zip": {
-        "size": 11719215,
-        "digest": "sha256:8c0af636dbab8abf97227a7b7327dee09c1e17620c6dc83b916d38b6255c8f2f"
-      },
-      "herdr-link-android-0.3.5-arm64-v8a.apk": {
-        "size": 32221882,
-        "digest": "sha256:7ab33e16ad138af16fe1345b3121cfb4879a47cfd75b0065ab3b86bfece28821"
-      },
-      "herdr-link-desktop-0.3.5-linux-amd64-install.sh": {
-        "size": 7354,
-        "digest": "sha256:dae0e8bee2090417281082988e18fcdd7e3198362edca152d6bbc880a72f03ed"
+      "herdr-link-desktop-0.3.6-linux-amd64.tar.gz": {
+        "size": 11810432,
+        "digest": "sha256:fcec57a47524ded37ad09cbdbaf499e242cc4d03579f8e7b22405a5a39707d58"
       },
       "SHA256SUMS.txt": {
         "size": 1898,
-        "digest": "sha256:a53acdf4e1a6bc80b10ae47350ca83a31f8bdd3f7c53c4528aa244bf0c10127e"
+        "digest": "sha256:4464e04f9eb2d49a95d670ce1f5da4d9813802919b4abdb86ce1223973dab71b"
+      },
+      "herdr-link-gateway-0.3.6-linux-arm64.tar.gz": {
+        "size": 3094069,
+        "digest": "sha256:8de83cae7bd41f403b643c107e7741bc19b4af36a8a186c3d80d1c9d6b9615a3"
+      },
+      "herdr-link-desktop-0.3.6-windows-amd64.zip": {
+        "size": 12297789,
+        "digest": "sha256:e5fac22fac6c99ba56ce95f0163e326f9a01ef35ef1c3bbb4c3e36bf0987da34"
+      },
+      "herdr-link-android-0.3.6-armeabi-v7a.apk": {
+        "size": 25270978,
+        "digest": "sha256:09605c227000f244965b6de1037a45322dd0cf337395a9343aac5f701df61594"
       },
       "BUILD-INFO.json": {
         "size": 24475,
-        "digest": "sha256:31564e3e972c04ef6d0c080fc109ae73738aaa8b227e86b1d8095f5c10ed25de"
+        "digest": "sha256:6ae962f3629d79fb4bc4db417e9ccf6c525546c436874e019ba6a11fcde1c293"
       },
-      "herdr-link-desktop-0.3.5-windows-amd64.zip": {
-        "size": 12295845,
-        "digest": "sha256:32af3b73f603e0b945f1e7846ea318bb3472ca29466e4fa0347dac1bf4c8340e"
+      "herdr-link-desktop-0.3.6-linux-arm64.deb": {
+        "size": 10802110,
+        "digest": "sha256:8d746f070c4b97b9d763d428496471f286d9e08b1bdba610d90bf98b8565d73e"
       },
-      "herdr-link-relay-0.3.5-linux-amd64.tar.gz": {
-        "size": 11380476,
-        "digest": "sha256:2d321e68535ee5c592e8d5ea35f02873204f3a47748629a1c8792d30e5751eb7"
-      },
-      "herdr-link-gateway-0.3.5-linux-amd64.tar.gz": {
-        "size": 3445028,
-        "digest": "sha256:cadc83fc4d6942fafb3cc13f10ea653dac5d0b558ed6082485826a6eda8a9447"
-      },
-      "herdr-link-gateway-0.3.5-linux-arm64.tar.gz": {
-        "size": 3093981,
-        "digest": "sha256:a78d979c32380ec2b4d3b67f7aecbd635b577878d840c67b7bb43f605ce04490"
-      },
-      "herdr-link-desktop-0.3.5-linux-arm64.tar.gz": {
-        "size": 10791320,
-        "digest": "sha256:5bd8065a61ac5deecd7a7f370a29069e85a8c19bbba086b42232762c1dd3c3e0"
-      },
-      "herdr-link-relay-0.3.5-linux-arm64.tar.gz": {
-        "size": 10566584,
-        "digest": "sha256:76a37df67caac8ff2b04016cf1213fd0b2153f3cb6e85b9700808e416d7d7bd6"
-      },
-      "herdr-link-desktop-0.3.5-linux-arm64.deb": {
-        "size": 10800004,
-        "digest": "sha256:db808cf68c810a54deaa4cd4769212b3ba9766c10d6bb3b5dce72831c86973dc"
-      },
-      "herdr-link-desktop-0.3.5-linux-amd64.deb": {
-        "size": 11815606,
-        "digest": "sha256:064cd8d9213567506586e6732fd35a2023be6117b132717ffd59d8222902bfcc"
-      },
-      "herdr-link-desktop-0.3.5-linux-arm64-install.sh": {
+      "herdr-link-desktop-0.3.6-linux-arm64-install.sh": {
         "size": 7354,
-        "digest": "sha256:dae0e8bee2090417281082988e18fcdd7e3198362edca152d6bbc880a72f03ed"
-      },
-      "herdr-link-desktop-0.3.5-macos-universal.dmg": {
-        "size": 17223680,
-        "digest": "sha256:ed2847d6a1d4878e6249ae2ce0a1be5e3210d200415bdd65758d7af9d9851134"
+        "digest": "sha256:deb1b3da5e38ff92e5c302a5d2ef2651098c4701f71b0acdaee688f146960be0"
       }
     }
   }
