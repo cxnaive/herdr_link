@@ -46,6 +46,26 @@ internal class AgentIcon(private val icon: String, private val color: Int) : Dra
                 canvas.drawPath(Path().apply { moveTo(5f, 3f); lineTo(14f, 3f); lineTo(19f, 8f); lineTo(19f, 21f); lineTo(5f, 21f); close(); moveTo(14f, 3f); lineTo(14f, 8f); lineTo(19f, 8f) }, paint)
                 line(8f, 13f, 16f, 13f); line(8f, 17f, 13f, 17f)
             }
+            "copy" -> {
+                canvas.drawRoundRect(9f, 9f, 19f, 19f, 2f, 2f, paint)
+                canvas.drawPath(Path().apply { moveTo(15f, 9f); lineTo(15f, 6f); lineTo(6f, 6f); lineTo(6f, 15f); lineTo(9f, 15f) }, paint)
+            }
+            "expand" -> {
+                line(15f, 4f, 20f, 4f); line(20f, 4f, 20f, 9f); line(20f, 4f, 14f, 10f)
+                line(9f, 20f, 4f, 20f); line(4f, 20f, 4f, 15f); line(4f, 20f, 10f, 14f)
+            }
+            "cards" -> {
+                canvas.drawRoundRect(4f, 4f, 20f, 10f, 2f, 2f, paint)
+                canvas.drawRoundRect(4f, 14f, 20f, 20f, 2f, 2f, paint)
+            }
+            "table" -> {
+                canvas.drawRoundRect(4f, 4f, 20f, 20f, 2f, 2f, paint)
+                line(4f, 10f, 20f, 10f); line(10f, 4f, 10f, 20f)
+            }
+            "rotate" -> {
+                canvas.drawArc(5f, 5f, 19f, 19f, -60f, 280f, false, paint)
+                line(16f, 3f, 19f, 7f); line(19f, 7f, 14f, 8f)
+            }
         }
         canvas.restore()
     }

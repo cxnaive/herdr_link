@@ -684,16 +684,20 @@ class MainActivity : ComponentActivity() {
                     setHorizontallyScrolling(false); setText(draft); isEnabled = !saving
                     addTextChangedListener(watcher { draft = it; updateEditorState(); main.removeCallbacks(persistDraft); main.postDelayed(persistDraft, 500) })
                 }; holder.addView(editor, FrameLayout.LayoutParams(-1, -1))
-            } else {
-                val text = label(draft, 15, ink).apply { setLineSpacing(0f, 1f); setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(24)) }
-                if (FileRules.isMarkdown(doc.optString("path"))) Markwon.builder(this).usePlugin(PocketMarkdown(this)).usePlugin(CodexFileCitations.plugin()).usePlugin(PocketMath(this, text.textSize)).usePlugin(TablePlugin.create(this)).usePlugin(StrikethroughPlugin.create())
+            } else if (FileRules.isMarkdown(doc.optString("path"))) {
+                val mathPx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
+                val markwon = Markwon.builder(this).usePlugin(PocketMarkdown(this)).usePlugin(CodexFileCitations.plugin()).usePlugin(PocketMath(this, mathPx)).usePlugin(TablePlugin.create(this)).usePlugin(StrikethroughPlugin.create())
                     .usePlugin(object : io.noties.markwon.AbstractMarkwonPlugin() {
                         override fun configureConfiguration(builder: io.noties.markwon.MarkwonConfiguration.Builder) { builder.linkResolver { _, link ->
                             val ref = ReviewReferences.local(link, selectedBinding()?.cwd.orEmpty(), doc.optString("path"), unrestricted = relayId in unrestrictedFiles)
                             if (ref != null) openFileReviewer(ref.path, ref) else DocumentReviewer.confirmExternal(this@MainActivity, link)
                         } }
-                    }).build().setMarkdown(text, draft)
-                else text.typeface = Typeface.MONOSPACE
+                    }).build()
+                val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(24)) }
+                PocketMarkdownView.renderInto(column, draft, markwon, textSizeSp = 15f, lineSpacingMultiplier = 1.18f)
+                holder.addView(ScrollView(this).apply { addView(column) })
+            } else {
+                val text = label(draft, 15, ink).apply { setLineSpacing(0f, 1f); setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(24)); typeface = Typeface.MONOSPACE }
                 holder.addView(ScrollView(this).apply { addView(text) })
             }
             "pdf" -> { pdf = PdfPreview(this, bytes()); holder.addView(pdf, FrameLayout.LayoutParams(-1, -1)) }

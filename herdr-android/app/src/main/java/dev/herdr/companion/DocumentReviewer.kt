@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -17,7 +18,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
-import io.noties.markwon.ext.tables.TableAwareMovementMethod
 import io.noties.markwon.ext.tables.TablePlugin
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -148,7 +148,7 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
         controls.removeAllViews(); body.removeAllViews()
         val scroll = ScrollView(context).apply { isFillViewport = true }
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(12), dp(18), dp(32)) }
-        val value = label("", textSize).apply { setTextIsSelectable(true); setLineSpacing(0f, 1f) }
+        var rawTextView: TextView? = null
         fun resizeText(delta: Float) {
             val previousY = scroll.scrollY
             textSize = (textSize + delta).coerceIn(12f, 28f); showMarkdown(ref, text)
@@ -158,13 +158,18 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
         controls.addView(button("A+", "增大文字") { resizeText(1f) }, LinearLayout.LayoutParams(dp(60), dp(48)))
         controls.addView(button(if (rawMarkdown) "排版" else "源码", "切换 Markdown 排版与源码") { rawMarkdown = !rawMarkdown; showMarkdown(ref, text) }, LinearLayout.LayoutParams(dp(84), dp(48)))
         controls.addView(label("只读 · 可选择复制", 11f).apply { setTextColor(muted) }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (rawMarkdown) { value.typeface = Typeface.MONOSPACE; value.text = text }
-        else Markwon.builder(context).usePlugin(PocketMarkdown(context)).usePlugin(CodexFileCitations.plugin()).usePlugin(PocketMath(context, value.textSize)).usePlugin(TablePlugin.create(context)).usePlugin(StrikethroughPlugin.create())
-            .usePlugin(object : io.noties.markwon.AbstractMarkwonPlugin() {
-                override fun configureConfiguration(builder: io.noties.markwon.MarkwonConfiguration.Builder) { builder.linkResolver { _, link -> openLink(link, ref) } }
-            }).build().setMarkdown(value, text)
-        if (!rawMarkdown) value.movementMethod = TableAwareMovementMethod.create()
-        column.addView(value)
+        if (rawMarkdown) {
+            rawTextView = label(text, textSize).apply { setTextIsSelectable(true); setLineSpacing(0f, 1f); typeface = Typeface.MONOSPACE }
+            column.addView(rawTextView)
+        } else {
+            val mathPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSize, context.resources.displayMetrics)
+            val markwon = Markwon.builder(context).usePlugin(PocketMarkdown(context)).usePlugin(CodexFileCitations.plugin())
+                .usePlugin(PocketMath(context, mathPx)).usePlugin(TablePlugin.create(context)).usePlugin(StrikethroughPlugin.create())
+                .usePlugin(object : io.noties.markwon.AbstractMarkwonPlugin() {
+                    override fun configureConfiguration(builder: io.noties.markwon.MarkwonConfiguration.Builder) { builder.linkResolver { _, link -> openLink(link, ref) } }
+                }).build()
+            PocketMarkdownView.renderInto(column, text, markwon, textSizeSp = textSize, lineSpacingMultiplier = 1.18f)
+        }
         if (!rawMarkdown) for (imageRef in ReviewReferences.markdownImages(text, cwd, ref.path, unrestricted)) {
             val image = ConversationPresentation.Image(imageRef.path, imageRef.label, imageRef.path)
             val owner = generation
@@ -180,17 +185,15 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
         scroll.addView(column); body.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         scroll.post {
             if (closed || selected != ref) return@post
-            val layout = value.layout ?: return@post
-            val line = if (rawMarkdown && ref.line > 0) {
+            if (rawMarkdown && ref.line > 0) {
+                val value = rawTextView ?: return@post
+                val layout = value.layout ?: return@post
                 var offset = 0; repeat((ref.line - 1).coerceAtMost(text.count { it == '\n' })) { offset = text.indexOf('\n', offset).let { if (it < 0) text.length else it + 1 } }
-                layout.getLineForOffset(offset.coerceAtMost(value.text.length))
-            } else if (ref.anchor.isNotBlank()) {
-                val heading = text.lineSequence().filter { it.startsWith('#') }.map { it.trimStart('#').trim().trimEnd('#').trim() }
-                    .firstOrNull { it.lowercase().replace(Regex("[^\\p{L}\\p{N} _-]"), "").replace(' ', '-') == ref.anchor.lowercase() }
-                val offset = if (heading != null) value.text.indexOf(heading) else -1
-                if (offset >= 0) layout.getLineForOffset(offset) else 0
-            } else 0
-            scroll.scrollTo(0, layout.getLineTop(line.coerceIn(0, layout.lineCount - 1)))
+                val line = layout.getLineForOffset(offset.coerceAtMost(value.text.length))
+                scroll.scrollTo(0, layout.getLineTop(line.coerceIn(0, layout.lineCount - 1)))
+            } else if (!rawMarkdown && ref.anchor.isNotBlank()) {
+                scroll.scrollTo(0, PocketMarkdownView.findAnchorScrollY(column, text, ref.anchor))
+            }
         }
     }
     private fun failure(message: String, ref: ReviewReference) {

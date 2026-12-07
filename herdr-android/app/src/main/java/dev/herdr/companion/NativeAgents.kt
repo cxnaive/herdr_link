@@ -17,7 +17,6 @@ import android.view.ViewGroup
 import android.widget.*
 import androidx.core.view.doOnLayout
 import io.noties.markwon.Markwon
-import io.noties.markwon.ext.tables.TableAwareMovementMethod
 import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import org.json.JSONArray
@@ -655,8 +654,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                         box.addView(author, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
                     }
                     if (entry.optString("text").isNotBlank()) {
-                        val text = label("", 16, textInk).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.22f); setLinkTextColor(accent) }
-                        renderMarkdown.setMarkdown(text, entry.optString("text")); text.movementMethod = TableAwareMovementMethod.create(); box.addView(text)
+                        PocketMarkdownView.renderInto(box, entry.optString("text"), renderMarkdown, textSizeSp = 16f, lineSpacingMultiplier = 1.22f)
                     }
                     if (entry.optBoolean("truncated")) box.addView(label("此条内容已截断", 11, muted))
                     container.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18); if (isUser) marginStart = dp(36) })
