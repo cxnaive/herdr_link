@@ -97,7 +97,7 @@ func findCursorByWorkspaceTrusted(root, cwd string, rels []string) Location {
 		if trustedPath == "" {
 			continue
 		}
-		data, err := os.ReadFile(trustedPath)
+		data, err := readConversationSourceFile(trustedPath)
 		if err != nil {
 			continue
 		}

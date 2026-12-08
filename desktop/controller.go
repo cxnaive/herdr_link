@@ -52,11 +52,35 @@ func (a *application) saveCurrentDraft() {
 		a.status = err.Error()
 	}
 }
+func (a *application) releaseMachineTerminal(m *machine, state string) {
+	if m == nil {
+		return
+	}
+	if m.term != nil {
+		m.term.Close()
+		m.term = nil
+	}
+	if m.remote != nil {
+		m.remote.Close()
+		m.remote = nil
+	}
+	m.opening = false
+	m.termIdentity = ""
+	m.termState = state
+}
+
 func (a *application) selectAgent(m *machine, agent relay.Agent) {
 	a.saveCurrentDraft()
 	if previous, old := a.selected(); old != nil {
 		a.cancelHistoryLoad(old, false)
 		a.stopConversationUpdates(previous, old)
+		sameTerminal := previous == m && (previous.termIdentity == agent.TerminalIdentity() || (previous.termIdentity == "" && old.agent.TerminalIdentity() == agent.TerminalIdentity()))
+		if !a.demo && previous != nil && !sameTerminal {
+			if previous.term != nil || previous.remote != nil || previous.opening {
+				a.releaseMachineTerminal(previous, "")
+			}
+			previous.termAutoAttempted = ""
+		}
 	}
 	if _, old := a.selected(); old != nil && old.uploadCancel != nil {
 		old.uploadCancel()
@@ -98,8 +122,16 @@ func (a *application) setMode(mode int) {
 		chat.historyWork = nil
 		a.stopConversationUpdates(m, chat)
 		a.maybeAutoOpenTerminal()
-	} else if !chat.historyBookmark.Paused {
-		a.loadHistory(false)
+	} else {
+		if !a.demo {
+			if m.term != nil || m.remote != nil || m.opening {
+				a.releaseMachineTerminal(m, "")
+			}
+			m.termAutoAttempted = ""
+		}
+		if !chat.historyBookmark.Paused {
+			a.loadHistory(false)
+		}
 	}
 }
 
@@ -326,15 +358,7 @@ func (a *application) event(m *machine, event relay.Message) {
 					m.remote.UpdateAgent(m.agents[idx])
 				}
 			} else {
-				if m.term != nil {
-					m.term.Close()
-					m.term = nil
-				}
-				if m.remote != nil {
-					m.remote.Close()
-					m.remote = nil
-				}
-				m.termState = "终端身份已变化，请重新连接"
+				a.releaseMachineTerminal(m, "终端身份已变化，请重新连接")
 			}
 		}
 		a.applyTerminalBackgrounds(m)
@@ -475,11 +499,11 @@ func (a *application) openTerminal() {
 		defer cancel()
 		err := remote.Open(ctx)
 		a.win.Update(func() {
-			m.opening = false
 			if m.epoch != epoch || m.remote != remote {
 				remote.Close()
 				return
 			}
+			m.opening = false
 			if err != nil {
 				m.termState = err.Error()
 				m.remote = nil
@@ -497,6 +521,7 @@ func (a *application) openTerminal() {
 						}
 						m.term = nil
 						m.remote = nil
+						m.termIdentity = ""
 						if reason := remote.Err(); reason != nil && !errors.Is(reason, io.EOF) {
 							m.termState = "终端已断开：" + reason.Error()
 						} else {

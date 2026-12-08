@@ -500,7 +500,7 @@ func projectDirectories(root, cwd, preferredProjectName string) []string {
 		if cwdFile == "" {
 			continue
 		}
-		data, err := os.ReadFile(cwdFile)
+		data, err := readConversationSourceFile(cwdFile)
 		if err == nil && strings.TrimSpace(string(data)) == cwd {
 			directories = append(directories, path)
 		}
@@ -620,6 +620,15 @@ func containedRegularFile(path, root string) string {
 		return ""
 	}
 	return realPath
+}
+
+func readConversationSourceFile(path string) ([]byte, error) {
+	file, err := openConversationSource(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
 }
 
 func loadTail(path string, limit int64) (string, bool, error) {

@@ -278,13 +278,7 @@ func (a *application) terminalView(c *ui.Context, m *machine, chat *conversation
 		}
 		if m.term != nil && ui.Button(c, "断开终端").Clicked() {
 			m.termManualDisconnect = m.termIdentity
-			m.term.Close()
-			m.term = nil
-			if m.remote != nil {
-				m.remote.Close()
-				m.remote = nil
-			}
-			m.termState = "已断开，远端 Agent 继续运行"
+			a.releaseMachineTerminal(m, "已断开，远端 Agent 继续运行")
 		}
 	})
 	if m.term != nil && m.termIdentity == chat.agent.TerminalIdentity() {

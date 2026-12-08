@@ -74,6 +74,6 @@ func (r *Reader) ChangeToken(ctx context.Context, scope BrowseScope) (string, er
 		return "", err
 	}
 	defer source.close()
-	fmt.Fprintln(digest, location.Path, source.revision, source.end, source.info.ModTime().UnixNano(), fileChangeToken(source.info))
+	fmt.Fprintln(digest, location.Path, fileIdentity(source.info), source.revision, source.end, source.info.ModTime().UnixNano(), fileChangeToken(source.info))
 	return fmt.Sprintf("%x", digest.Sum(nil)), nil
 }

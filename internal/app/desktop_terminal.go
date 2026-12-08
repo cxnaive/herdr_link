@@ -7,6 +7,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/0cv/herdr-mobile-relay/internal/directterminal"
@@ -15,13 +16,109 @@ import (
 	"github.com/0cv/herdr-mobile-relay/internal/transport"
 )
 
+type desktopTerminalStream interface {
+	Read() (directterminal.Frame, error)
+	Input([]byte) error
+	Resize(cols, rows int) error
+	Scroll(lines int) error
+	Close() error
+}
+
 type desktopTerminal struct {
-	mu       sync.Mutex
-	id       string
-	target   protocol.TargetRef
-	stream   *directterminal.Stream
-	sequence uint64
-	cancel   context.CancelFunc
+	mu          sync.Mutex
+	id          string
+	target      protocol.TargetRef
+	stream      desktopTerminalStream
+	sequence    uint64
+	cancel      context.CancelFunc
+	closeReason atomic.Pointer[string]
+}
+
+func (dt *desktopTerminal) setCloseReason(reason string) {
+	if reason == "" {
+		return
+	}
+	dt.closeReason.CompareAndSwap(nil, &reason)
+}
+
+func (dt *desktopTerminal) getCloseReason() string {
+	if p := dt.closeReason.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (s *Server) dialDesktopTerminal(ctx context.Context, terminalID string, cols, rows int) (desktopTerminalStream, error) {
+	if s.desktopTerminalDial != nil {
+		return s.desktopTerminalDial(ctx, directterminal.SocketPath(s.cfg.SocketPath), terminalID, cols, rows)
+	}
+	return directterminal.Dial(ctx, directterminal.SocketPath(s.cfg.SocketPath), terminalID, cols, rows)
+}
+
+func (s *Server) evictConflictingDesktopTerminalsLocked(clientID string, target protocol.TargetRef) bool {
+	evicted := false
+	if prev, exists := s.desktopTerminals[clientID]; exists {
+		delete(s.desktopTerminals, clientID)
+		if sameTerminalBinding(prev.target, target) {
+			evicted = true
+		}
+		prev.setCloseReason("已切换到新的终端连接。")
+		prev.cancel()
+		prev.stream.Close()
+	}
+	for otherID, other := range s.desktopTerminals {
+		if otherID == clientID || !sameTerminalBinding(other.target, target) {
+			continue
+		}
+		delete(s.desktopTerminals, otherID)
+		other.setCloseReason("终端控制权已由其他设备接管。")
+		other.cancel()
+		other.stream.Close()
+		evicted = true
+	}
+	return evicted
+}
+
+func (s *Server) openDesktopTerminalStream(ctx context.Context, terminalID string, cols, rows int, retryOnBusy bool) (desktopTerminalStream, *directterminal.Frame, error) {
+	attempts := 1
+	if retryOnBusy {
+		attempts = 8
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			wait := time.NewTimer(40 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				wait.Stop()
+				return nil, nil, ctx.Err()
+			case <-wait.C:
+			}
+		}
+		stream, err := s.dialDesktopTerminal(ctx, terminalID, cols, rows)
+		if err != nil {
+			lastErr = err
+			if !retryOnBusy || ctx.Err() != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		stop := context.AfterFunc(ctx, func() { stream.Close() })
+		frame, readErr := stream.Read()
+		if !stop() {
+			stream.Close()
+			return nil, nil, ctx.Err()
+		}
+		if readErr == nil {
+			return stream, &frame, nil
+		}
+		stream.Close()
+		lastErr = readErr
+		if !retryOnBusy || (!errors.Is(readErr, directterminal.ErrRejected) && !errors.Is(readErr, directterminal.ErrClosed)) || ctx.Err() != nil {
+			return nil, nil, readErr
+		}
+	}
+	return nil, nil, lastErr
 }
 
 func desktopTerminalAvailable(status herdr.ServerStatus) bool {
@@ -93,23 +190,24 @@ func (s *Server) handleDesktopTerminal(ctx context.Context, client *transport.Cl
 		if s.desktopTerminals == nil {
 			s.desktopTerminals = make(map[string]*desktopTerminal)
 		}
-		if _, exists := s.desktopTerminals[client.ID()]; exists {
-			fail("请先断开当前原生终端")
-			return
-		}
-		if len(s.desktopTerminals) >= 64 {
-			fail("原生终端连接数已达上限")
-			return
-		}
 		check, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 		if !s.desktopTerminalCurrent(check, client, in) {
 			fail("终端身份已变化，请刷新后重试")
 			return
 		}
-		stream, err := directterminal.Dial(check, directterminal.SocketPath(s.cfg.SocketPath), in.Target.TerminalID, in.Columns, in.Rows)
+		evicted := s.evictConflictingDesktopTerminalsLocked(client.ID(), *in.Target)
+		if len(s.desktopTerminals) >= 64 {
+			fail("原生终端连接数已达上限")
+			return
+		}
+		stream, firstFrame, err := s.openDesktopTerminalStream(check, in.Target.TerminalID, in.Columns, in.Rows, evicted)
 		if err != nil {
-			fail("无法附加终端：需要 Herdr 协议 22，且终端没有其他写入控制者")
+			if errors.Is(err, directterminal.ErrRejected) || errors.Is(err, directterminal.ErrClosed) {
+				fail("无法附加终端：终端当前由本机 Herdr 或其他控制者占用")
+			} else {
+				fail("无法附加终端：需要 Herdr 协议 22，且终端没有其他写入控制者")
+			}
 			return
 		}
 		if !s.desktopTerminalCurrent(check, client, in) {
@@ -121,7 +219,7 @@ func (s *Server) handleDesktopTerminal(ctx context.Context, client *transport.Cl
 		st := &desktopTerminal{id: rand.Text(), target: *in.Target, stream: stream, cancel: stop}
 		s.desktopTerminals[client.ID()] = st
 		s.sendCommandResult(client, in.RequestID, in.Type, true, "completed", "", in.PaneID, map[string]any{"stream_id": st.id})
-		go s.readDesktopTerminal(life, client, in, st)
+		go s.readDesktopTerminal(life, client, in, st, firstFrame)
 		return
 	}
 	s.desktopTerminalMu.Lock()
@@ -193,7 +291,7 @@ func (s *Server) closeDesktopTerminal(clientID, streamID string) {
 		st.stream.Close()
 	}
 }
-func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.ClientConn, in protocol.Inbound, st *desktopTerminal) {
+func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.ClientConn, in protocol.Inbound, st *desktopTerminal, firstFrame *directterminal.Frame) {
 	defer s.closeDesktopTerminal(client.ID(), st.id)
 	go func() {
 		tick := time.NewTicker(2 * time.Second)
@@ -221,12 +319,28 @@ func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.Clie
 		}
 	}()
 	sequence := uint64(0)
+	pending := firstFrame
 	for {
-		frame, err := st.stream.Read()
+		var (
+			frame directterminal.Frame
+			err   error
+		)
+		if pending != nil {
+			frame = *pending
+			pending = nil
+		} else {
+			frame, err = st.stream.Read()
+		}
 		if err != nil {
-			reason := "终端已断开；远端 Agent 继续运行。"
-			if !s.desktopTerminalBindingCurrent(client, st.target) {
-				reason = "终端身份或权限已变化，连接已关闭。"
+			reason := st.getCloseReason()
+			if reason == "" {
+				if !s.desktopTerminalBindingCurrent(client, st.target) {
+					reason = "终端身份或权限已变化，连接已关闭。"
+				} else if errors.Is(err, directterminal.ErrRejected) || errors.Is(err, directterminal.ErrClosed) {
+					reason = err.Error()
+				} else {
+					reason = "终端已断开；远端 Agent 继续运行。"
+				}
 			}
 			s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": reason})
 			return
@@ -241,7 +355,11 @@ func (s *Server) readDesktopTerminal(ctx context.Context, client *transport.Clie
 		cancelSend()
 		if !sent {
 			if client.Context().Err() == nil {
-				s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": "终端输出阻塞超时，请重新连接。"})
+				reason := st.getCloseReason()
+				if reason == "" {
+					reason = "终端输出阻塞超时，请重新连接。"
+				}
+				s.hub.Send(client, map[string]any{"type": "terminal_closed", "stream_id": st.id, "reason": reason})
 			}
 			return
 		}

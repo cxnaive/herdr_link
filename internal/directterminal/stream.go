@@ -19,6 +19,11 @@ import (
 const ProtocolVersion = 22
 const maxFrame = 2 * 1024 * 1024
 
+var (
+	ErrClosed   = errors.New("远程终端已关闭或控制权不可用")
+	ErrRejected = errors.New("Herdr 拒绝终端连接，请检查控制权和终端身份")
+)
+
 type Frame struct {
 	Data          []byte
 	Columns, Rows int
@@ -154,7 +159,7 @@ func (s *Stream) Read() (Frame, error) {
 			s.seen = true
 			return Frame{Data: data, Columns: int(cols), Rows: int(rows), Sequence: seq}, nil
 		case 3:
-			return Frame{}, errors.New("远程终端已关闭或控制权不可用")
+			return Frame{}, ErrClosed
 		case 8:
 			enabled, pixels := d.byte(), d.byte()
 			if d.finish() != nil || enabled > 1 || pixels > 1 {
@@ -172,7 +177,7 @@ func (s *Stream) Read() (Frame, error) {
 			}
 			return Frame{Data: []byte("\a")}, nil
 		case 15:
-			return Frame{}, errors.New("Herdr 拒绝终端连接，请检查控制权和终端身份")
+			return Frame{}, ErrRejected
 		case 16:
 			flags, level := d.number(), d.byte()
 			if d.finish() != nil || flags > 65535 || level > 2 {

@@ -96,3 +96,68 @@ func TestTerminalIdentitySurvivesAgentTransitionInAgentsEvent(t *testing.T) {
 	// Ensure *terminal.Terminal reference stays imported/usable cleanly.
 	var _ *terminal.Terminal
 }
+
+func TestDesktopReleasesTerminalOnConversationSwitchAndAgentChange(t *testing.T) {
+	a, m, _ := managementFixture(t)
+	a.demo = false
+	m.session = nil
+	second := m.agents[0]
+	second.PaneID = "pane-2"
+	second.TerminalID = "term-2"
+	second.Name = "第二个 Agent"
+	m.agents = append(m.agents, second)
+
+	otherMachine := &machine{
+		config: relay.Computer{ID: "m2", Name: "另一台电脑"},
+		agents: []relay.Agent{{
+			Target: relay.Target{ServerSessionID: "primary", PaneID: "pane-remote", TerminalID: "term-remote"},
+			Name:   "远端 Agent",
+			Agent:  "omp",
+		}},
+	}
+	a.machines = append(a.machines, otherMachine)
+
+	// 1. Leaving terminal mode for conversation mode releases the active terminal and resets auto-connect.
+	a.mode = 1
+	remote1 := relay.NewTerminalConn(&relay.Session{}, m.agents[0])
+	m.remote = remote1
+	m.termIdentity = m.agents[0].TerminalIdentity()
+	m.termAutoAttempted = m.termIdentity
+	m.termState = "终端已连接"
+
+	a.setMode(0)
+	if m.remote != nil || m.termIdentity != "" || m.termAutoAttempted != "" || m.termState != "" {
+		t.Fatalf("setMode(0) did not release terminal: remote=%v id=%q auto=%q state=%q", m.remote, m.termIdentity, m.termAutoAttempted, m.termState)
+	}
+
+	// 2. Re-selecting the SAME agent keeps the active terminal attached.
+	a.mode = 1
+	remote2 := relay.NewTerminalConn(&relay.Session{}, m.agents[0])
+	m.remote = remote2
+	m.termIdentity = m.agents[0].TerminalIdentity()
+	m.termAutoAttempted = m.termIdentity
+	m.termState = "终端已连接"
+
+	a.selectAgent(m, m.agents[0])
+	if m.remote != remote2 || m.termIdentity != m.agents[0].TerminalIdentity() {
+		t.Fatalf("selectAgent on same agent unexpectedly released terminal: remote=%v id=%q", m.remote, m.termIdentity)
+	}
+
+	// 3. Switching to a DIFFERENT agent on the same machine releases the previous terminal.
+	a.selectAgent(m, second)
+	if m.remote != nil || m.termIdentity != "" || m.termAutoAttempted != "" {
+		t.Fatalf("selectAgent on different agent did not release terminal: remote=%v id=%q auto=%q", m.remote, m.termIdentity, m.termAutoAttempted)
+	}
+
+	// 4. Switching to an agent on ANOTHER machine releases the previous machine's terminal.
+	remote3 := relay.NewTerminalConn(&relay.Session{}, second)
+	m.remote = remote3
+	m.termIdentity = second.TerminalIdentity()
+	m.termAutoAttempted = m.termIdentity
+	m.termState = "终端已连接"
+
+	a.selectAgent(otherMachine, otherMachine.agents[0])
+	if m.remote != nil || m.termIdentity != "" || m.termAutoAttempted != "" {
+		t.Fatalf("selectAgent across machines did not release previous machine terminal: remote=%v id=%q auto=%q", m.remote, m.termIdentity, m.termAutoAttempted)
+	}
+}

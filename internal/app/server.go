@@ -75,17 +75,18 @@ type speechRequest struct {
 }
 
 type Server struct {
-	desktopTerminalMu sync.Mutex
-	desktopTerminals  map[string]*desktopTerminal
-	codexBindings     codexBindingRegistry
-	codexDiscoveryMu  sync.Mutex
-	codexProcessProbe func(context.Context, *coordinator.AgentState) (codexRuntimeProbe, string)
-	cfg               *config.Config
-	version           string
-	revision          string
-	hostname          string
-	home              string
-	logger            *slog.Logger
+	desktopTerminalMu   sync.Mutex
+	desktopTerminals    map[string]*desktopTerminal
+	desktopTerminalDial func(ctx context.Context, path, terminal string, columns, rows int) (desktopTerminalStream, error)
+	codexBindings       codexBindingRegistry
+	codexDiscoveryMu    sync.Mutex
+	codexProcessProbe   func(context.Context, *coordinator.AgentState) (codexRuntimeProbe, string)
+	cfg                 *config.Config
+	version             string
+	revision            string
+	hostname            string
+	home                string
+	logger              *slog.Logger
 
 	state          *coordinator.State
 	hub            *transport.Hub
