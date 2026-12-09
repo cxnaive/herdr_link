@@ -292,7 +292,7 @@
       {/if}
 
       <label for="launch-name">Name</label>
-      <input id="launch-name" bind:value={name} required maxlength="32" pattern={'[a-z][a-z0-9_-]{0,31}'} title="Start with a lowercase letter; use lowercase letters, numbers, underscores, or dashes." placeholder="project-codex" autocomplete="off" />
+      <input id="launch-name" bind:value={name} required maxlength="128" title="Enter 1–128 characters without control characters." placeholder="project-codex" autocomplete="off" />
 
       <label for="launch-prompt">Initial task <span class="optional">(optional)</span></label>
       <textarea id="launch-prompt" bind:value={prompt} maxlength="100000" placeholder="Describe the task to start…"></textarea>

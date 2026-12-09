@@ -17,7 +17,12 @@ class AgentManagementTest {
         for (bad in listOf(workspace(""), workspace("cwd:/work/shared"), workspace("one").put("cwd", "relative"), workspace("one").put("server_session_id", "other"))) {
             assertThrows(IllegalArgumentException::class.java) { AgentManagement.launchPayload(bad, "codex", "writer-2", "") }
         }
-        for (name in listOf("", "中文名称", "Writer", "-flag", "bad name", "x".repeat(33))) assertThrows(IllegalArgumentException::class.java) { AgentManagement.launchPayload(workspace("one"), "codex", name, "") }
+        for (name in listOf("中文名称", "Writer", "-flag", "bad name", " EMHI_data ")) {
+            assertEquals(name.trim(), AgentManagement.launchPayload(workspace("one"), "codex", name, "").getString("name"))
+        }
+        for (name in listOf("", "   ", "a\nb", "a\u001bb", "x".repeat(129))) {
+            assertThrows(IllegalArgumentException::class.java) { AgentManagement.launchPayload(workspace("one"), "codex", name, "") }
+        }
     }
     @Test fun remoteProjectPathsUseTheRelaysSyntaxAndAreSentUnchanged() {
         fun launch(path: String) = AgentManagement.launchPayload(workspace("project").put("cwd", path), "codex", "test", "")

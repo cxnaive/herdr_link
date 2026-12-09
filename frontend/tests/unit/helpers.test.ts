@@ -758,7 +758,13 @@ describe('activity, question drafts, and launch names', () => {
     expect(suggestedLaunchName(`/home/me/${'project'.repeat(12)}`, 'codex').length).toBeLessThanOrEqual(32);
     expect(suggestedLaunchName('/home/me/123.App', 'codex')).toBe('project-123-app-codex');
     expect(validAgentName('project-codex')).toBe(true);
-    expect(validAgentName('Project.codex')).toBe(false);
+    expect(validAgentName('Project.codex')).toBe(true);
+    expect(validAgentName('论文调研')).toBe(true);
+    expect(validAgentName('2026 数据整理')).toBe(true);
+    expect(validAgentName('')).toBe(false);
+    expect(validAgentName('   ')).toBe(false);
+    expect(validAgentName('bad\nname')).toBe(false);
+    expect(validAgentName('x'.repeat(129))).toBe(false);
   });
 });
 

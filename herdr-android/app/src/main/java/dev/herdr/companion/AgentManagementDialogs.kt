@@ -38,7 +38,7 @@ object AgentManagementDialogs {
         val profile = Spinner(context).apply { contentDescription = "Agent 类型" }
         val options = (0 until profiles.length()).map { profiles.getJSONObject(it) }
         choices(context, profile, options.map { it.optString("label").ifBlank { it.optString("id") } }); body.addView(profile)
-        val name = input(context, "名称，例如 writer-2")
+        val name = input(context, "名称，例如 论文调研 / writer-2")
         val arguments = input(context, "例如 --no-daemon").apply {
             contentDescription = "启动参数"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -60,7 +60,7 @@ object AgentManagementDialogs {
         body.addView(text(context, "额外启动参数（可留空）")); body.addView(arguments)
         body.addView(text(context, if (launchArgsSupported) "只填参数，不填命令名。含空格的值用引号；重启此 Agent 时保留。" else "此电脑 Relay 尚不支持启动参数，请先升级 Relay。"))
         body.addView(prompt)
-        val status = text(context, "只会在上述工作空间创建，不改变现有 Agent。名称以小写字母开头，可含数字、_ 和 -。"); body.addView(status)
+        val status = text(context, "只会在上述工作空间创建，不改变现有 Agent。"); body.addView(status)
         val dialog = AlertDialog.Builder(context).setTitle("在此工作空间新建 Agent").setView(ScrollView(context).apply { addView(body) }).setPositiveButton("创建", null).setNegativeButton("取消", null).create()
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) return@setOnClickListener

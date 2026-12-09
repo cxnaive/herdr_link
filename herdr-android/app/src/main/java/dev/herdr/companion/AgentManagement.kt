@@ -16,12 +16,13 @@ object AgentManagement {
         require(id.isNotBlank() && !id.startsWith("cwd:") && isRemoteDirectory(cwd)) { "工作空间身份或目录不可用，请刷新列表" }
         require(AgentPresentation.server(workspace) == "primary") { "此 Relay 尚不支持在其他 server session 下创建 Agent" }
         require(profile.isNotBlank()) { "请选择 Agent 类型" }
-        require(name.matches(Regex("[a-z][a-z0-9_-]{0,31}"))) { "名称须以小写字母开头，最多 32 位，可含数字、_ 和 -" }
+        val label = name.trim()
+        require(label.isNotEmpty() && label.codePointCount(0, label.length) <= 128 && label.none { it.isISOControl() }) { "名称须为 1–128 字，不包含换行或控制字符" }
         require(prompt.codePointCount(0, prompt.length) <= 100000) { "初始提示过长" }
         val args = AgentLaunchArguments.parse(arguments)
         require(args.isEmpty() || launchArgsSupported) { "请先升级电脑 Relay，再使用启动参数；参数不会被忽略" }
         return JSONObject().put("type", "agent_start").put("server_session_id", "primary").put("workspace_id", id)
-            .put("cwd", cwd).put("profile_id", profile).put("name", name).put("prompt", prompt)
+            .put("cwd", cwd).put("profile_id", profile).put("name", label).put("prompt", prompt)
             .apply { if (args.isNotEmpty()) put("agent_args", JSONArray(args)) }
     }
     fun terminalCreatePayload(workspace: JSONObject, label: String = ""): JSONObject {

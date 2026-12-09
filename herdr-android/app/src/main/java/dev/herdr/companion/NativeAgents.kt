@@ -985,9 +985,32 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             if (error == null) engine.send(id, JSONObject().put("type", "refresh_agents"))
         }
     }
+    private fun liveTerminalAgent(id: String, captured: JSONObject): JSONObject? {
+        val rows = inventory()[id] ?: return null
+        val paneId = captured.optString("pane_id")
+        val terminalId = captured.optString("terminal_id")
+        val server = AgentPresentation.server(captured)
+        if (paneId.isBlank() || terminalId.isBlank()) return null
+        return (0 until rows.length()).map { rows.getJSONObject(it) }.find {
+            it.optString("pane_id") == paneId && it.optString("terminal_id") == terminalId && AgentPresentation.server(it) == server
+        }
+    }
     private fun renameAgent(id: String, captured: JSONObject) {
         if (!managementReady(id)) { toast("重命名需要已连接的控制者设备"); return }
-        AgentManagementDialogs.rename(context, name(captured)) { payload, done -> managedWrite(id, captured, "agent_rename", payload, done) }
+        AgentManagementDialogs.rename(context, name(captured)) { payload, done ->
+            val live = liveTerminalAgent(id, captured)
+            if (live == null || !managementReady(id) || !PrimarySessionBinding.operationWritable(live, "agent_rename")) {
+                done(null, "请检查连接和控制者权限；目标终端可能已关闭")
+                return@rename
+            }
+            val command = AgentProtocol.command(id, live, "agent_rename")
+            payload.keys().forEach { command.put(it, payload.get(it)) }
+            FileReadScope.apply(command, unrestrictedFiles(id))
+            engine.request(id, command, 25000) { data, error ->
+                done(data, error)
+                if (error == null) engine.send(id, JSONObject().put("type", "refresh_agents"))
+            }
+        }
     }
     private fun modelSettings(id: String, captured: JSONObject) {
         if (captured.optString("agent") != "codex") { toast("当前模型设置先支持 Codex，其他 Agent 尚未接入"); return }

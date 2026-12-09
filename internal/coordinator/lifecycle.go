@@ -2,15 +2,19 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/0cv/herdr-mobile-relay/internal/herdr"
 	"github.com/0cv/herdr-mobile-relay/internal/hermesprofiles"
@@ -39,6 +43,103 @@ const (
 )
 
 var agentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+const maxPanelNameRunes = 128
+
+func validatePanelName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || utf8.RuneCountInString(name) > maxPanelNameRunes || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", errors.New("name must be 1 to 128 characters without control characters")
+	}
+	return name, nil
+}
+
+func slugifyAgentHandlePart(value string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_':
+			b.WriteRune(r)
+			prevDash = false
+		case r == '-':
+			if b.Len() > 0 && !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		default:
+			if b.Len() > 0 && !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-_")
+}
+
+// deriveHerdrAgentHandle maps a user-facing panel label (which may contain
+// Unicode, uppercase letters, spaces, or leading digits) to a unique live
+// Herdr agent handle matching `[a-z][a-z0-9_-]{0,31}`. Existing valid ASCII
+// handles are kept verbatim when unused so callers remain backward-compatible.
+func deriveHerdrAgentHandle(displayName, profileID string, panes []herdr.Pane) string {
+	used := make(map[string]bool, len(panes))
+	for _, pane := range panes {
+		if pane.Name != "" {
+			used[pane.Name] = true
+		}
+	}
+	if agentNamePattern.MatchString(displayName) && !used[displayName] {
+		return displayName
+	}
+	prefix := slugifyAgentHandlePart(profileID)
+	if prefix == "" || prefix[0] < 'a' || prefix[0] > 'z' {
+		prefix = "agent"
+	}
+	if len(prefix) > 12 {
+		prefix = strings.TrimRight(prefix[:12], "-_")
+		if prefix == "" || prefix[0] < 'a' || prefix[0] > 'z' {
+			prefix = "agent"
+		}
+	}
+	slug := slugifyAgentHandlePart(displayName)
+	var base string
+	switch {
+	case slug == "":
+		sum := sha256.Sum256([]byte(displayName))
+		base = prefix + "-" + hex.EncodeToString(sum[:])[:6]
+	case slug[0] >= 'a' && slug[0] <= 'z':
+		base = slug
+	default:
+		base = prefix + "-" + slug
+	}
+	if len(base) > 32 {
+		base = strings.TrimRight(base[:32], "-_")
+		if base == "" || base[0] < 'a' || base[0] > 'z' {
+			base = prefix
+		}
+	}
+	if !used[base] && agentNamePattern.MatchString(base) {
+		return base
+	}
+	for suffixNum := 2; ; suffixNum++ {
+		suffix := "-" + strconv.Itoa(suffixNum)
+		maxBase := 32 - len(suffix)
+		trimmed := base
+		if len(trimmed) > maxBase {
+			trimmed = strings.TrimRight(trimmed[:maxBase], "-_")
+			if trimmed == "" || trimmed[0] < 'a' || trimmed[0] > 'z' {
+				trimmed = prefix
+				if len(trimmed) > maxBase {
+					trimmed = trimmed[:maxBase]
+				}
+			}
+		}
+		candidate := trimmed + suffix
+		if !used[candidate] && agentNamePattern.MatchString(candidate) {
+			return candidate
+		}
+	}
+}
 
 type StartRequest struct {
 	ProfileID   string
@@ -98,9 +199,11 @@ func (l *Lifecycle) ValidateStart(request StartRequest) (profiles.Profile, Start
 			return profiles.Profile{}, request, fmt.Errorf("hermes profile %q is not installed on this computer", request.HermesProfile)
 		}
 	}
-	if !agentNamePattern.MatchString(request.Name) {
-		return profiles.Profile{}, request, errors.New("name must match [a-z][a-z0-9_-]{0,31}")
+	name, err := validatePanelName(request.Name)
+	if err != nil {
+		return profiles.Profile{}, request, err
 	}
+	request.Name = name
 	if len([]rune(request.Prompt)) > promptMaxChars {
 		return profiles.Profile{}, request, errors.New("prompt exceeds maximum length")
 	}
@@ -162,7 +265,9 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 			return StartResult{}, err
 		}
 	}
-	if existing := l.reconcileExisting(inventory.Panes, profile.ID, request, agentArgs); existing.PaneID != "" {
+	preferredHandle := deriveHerdrAgentHandle(request.Name, profile.ID, nil)
+	agentHandle := deriveHerdrAgentHandle(request.Name, profile.ID, inventory.Panes)
+	if existing := l.reconcileExisting(inventory.Panes, profile.ID, request, preferredHandle, agentArgs); existing.PaneID != "" {
 		expectedTerminal = existing.TerminalID
 		return StartResult{PaneID: existing.PaneID, Name: request.Name, Cwd: request.Cwd, WorkspaceID: request.WorkspaceID}, nil
 	}
@@ -194,7 +299,7 @@ func (l *Lifecycle) Start(ctx context.Context, profile profiles.Profile, request
 	if err := l.profiles.BeginLaunchOwnership(ownership, profile.ID, agentArgs...); err != nil {
 		return result, err
 	}
-	startErr := l.startInTarget(startupCtx, profile, request, target.PaneID)
+	startErr := l.startInTargetWithHandle(startupCtx, profile, request, agentHandle, target.PaneID)
 	if startErr != nil {
 		// The target stays open. Herdr created it, so closing it would destroy
 		// the workspace the user asked for and leave nothing to retry into. An
@@ -232,7 +337,14 @@ func (l *Lifecycle) createTarget(ctx context.Context, workspaceID, label, cwd st
 }
 
 func (l *Lifecycle) startInTarget(ctx context.Context, profile profiles.Profile, request StartRequest, paneID string) error {
-	name := request.Name
+	return l.startInTargetWithHandle(ctx, profile, request, deriveHerdrAgentHandle(request.Name, profile.ID, nil), paneID)
+}
+
+func (l *Lifecycle) startInTargetWithHandle(ctx context.Context, profile profiles.Profile, request StartRequest, handle, paneID string) error {
+	name := handle
+	if !agentNamePattern.MatchString(name) {
+		name = deriveHerdrAgentHandle(request.Name, profile.ID, nil)
+	}
 	agentArgs, err := request.launchArgs(profile.Kind)
 	if err != nil {
 		return err
@@ -360,9 +472,9 @@ func remainingTimeoutMS(ctx context.Context) int {
 	return int(min(remaining, agentStartProcessTimeoutMS))
 }
 
-func (l *Lifecycle) reconcileExisting(panes []herdr.Pane, profileID string, request StartRequest, agentArgs []string) profiles.PaneIdentity {
+func (l *Lifecycle) reconcileExisting(panes []herdr.Pane, profileID string, request StartRequest, handle string, agentArgs []string) profiles.PaneIdentity {
 	for _, pane := range panes {
-		if pane.Name != request.Name {
+		if pane.Name != request.Name && pane.TabLabel != request.Name && (handle == "" || pane.Name != handle) {
 			continue
 		}
 		cwd, err := filepath.EvalSymlinks(pane.Cwd)

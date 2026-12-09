@@ -47,6 +47,18 @@ func exactAgent(m *machine, captured relay.Agent) (relay.Agent, bool) {
 	}
 	return relay.Agent{}, false
 }
+func liveTerminalAgent(m *machine, captured relay.Agent) (relay.Agent, bool) {
+	if m == nil || captured.PaneID == "" || captured.TerminalID == "" {
+		return relay.Agent{}, false
+	}
+	tid := captured.TerminalIdentity()
+	for _, live := range m.agents {
+		if live.TerminalIdentity() == tid && live.PaneID != "" && live.TerminalID != "" {
+			return live, true
+		}
+	}
+	return relay.Agent{}, false
+}
 func operationKey(m *machine, agent relay.Agent) string {
 	return groupKey("operation", m.config.ID, agent.Identity(), agent.Cwd)
 }
@@ -71,12 +83,43 @@ func (a *application) agentWriteAllowed(m *machine, agent relay.Agent, action st
 	if m == nil {
 		return false
 	}
+	if action == "agent_rename" {
+		live, ok := liveTerminalAgent(m, agent)
+		return ok && managementReady(m) && live.OperationWritable(action)
+	}
 	live, ok := exactAgent(m, agent)
 	key := operationKey(m, agent)
 	chat := a.chats[m.config.ID+":"+agent.Identity()]
 	return ok && managementReady(m) && live.OperationWritable(action) && !a.busyOperations[key] && a.operations[key] == "" && (chat == nil || (!chat.pending && !chat.uncertain && !chat.uploading))
 }
 func (a *application) writeAgent(m *machine, agent relay.Agent, action string, payload relay.Message, done func(relay.Message, error)) {
+	if action == "agent_rename" {
+		live, ok := liveTerminalAgent(m, agent)
+		if !ok || !managementReady(m) || !live.OperationWritable(action) {
+			done(nil, &relay.RequestError{Message: "请检查连接和控制权限；目标终端可能已关闭"})
+			return
+		}
+		request := live.Request(action)
+		for k, v := range payload {
+			request[k] = v
+		}
+		s := m.session
+		go func() {
+			ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+			defer cancel()
+			result, err := s.Request(ctx, request)
+			a.update(func() {
+				if !slices.Contains(a.machines, m) {
+					return
+				}
+				done(result, err)
+				if m.session == s {
+					go s.Send(relay.Message{"type": "refresh_agents", "protocol": 3})
+				}
+			})
+		}()
+		return
+	}
 	if !a.agentWriteAllowed(m, agent, action) {
 		done(nil, &relay.RequestError{Message: "请检查连接、控制权限和待核对的操作；Agent 也可能已变化"})
 		return
@@ -377,7 +420,9 @@ func (a *application) managementView(c *ui.Context) {
 		if d.kind == "agent_start" {
 			key = launchKey(m, d.workspace)
 		}
-		a.operationNotice(c, key)
+		if d.kind != "agent_rename" {
+			a.operationNotice(c, key)
+		}
 		ui.Scroll(c).MaxHeight(470).Gap(12).Children(func() {
 			switch d.kind {
 			case "agent_start":
@@ -400,7 +445,7 @@ func (a *application) managementView(c *ui.Context) {
 				if i := slices.Index(labels, choice); i >= 0 {
 					d.profile = ids[i]
 				}
-				labeledInput(c, "名称", &d.name, "例如：code-review")
+				labeledInput(c, "名称", &d.name, "例如：论文调研 / code-review")
 				ui.Text(c, "初始任务（可选）").FontSize(12)
 				ui.TextArea(c, &d.prompt).Lines(3, 6).Label("初始任务")
 				if defaults := d.defaults[d.profile]; len(defaults) > 0 {
@@ -480,9 +525,14 @@ func (a *application) managementView(c *ui.Context) {
 		if action == "settings" {
 			action = "set_agent_settings"
 		}
-		enabled := !d.busy && managementReady(m) && m.epoch == d.epoch && a.operations[key] == ""
-		if action != "agent_start" {
+		enabled := !d.busy && managementReady(m) && m.epoch == d.epoch
+		if action == "agent_rename" {
 			enabled = enabled && a.agentWriteAllowed(m, d.agent, action)
+		} else {
+			enabled = enabled && a.operations[key] == ""
+			if action != "agent_start" {
+				enabled = enabled && a.agentWriteAllowed(m, d.agent, action)
+			}
 		}
 		if d.kind == "settings" {
 			enabled = enabled && d.settings.Available

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,77 @@ func TestLifecycleStartsAgentInNestedWorkspaceCreateRootPane(t *testing.T) {
 	}
 	if !strings.Contains(string(invocations), "agent start project-codex --kind codex --pane pane-new") {
 		t.Fatalf("agent was not started in created root pane:\n%s", invocations)
+	}
+}
+
+func TestValidateStartAndDeriveHerdrAgentHandleAcceptNaturalNames(t *testing.T) {
+	dir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(filepath.Join(dir, "codex.cmd"), []byte("@echo off\r\nexit /b 0\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		writeScript(t, dir, "codex", "#!/bin/sh\nexit 0\n")
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cwd := filepath.Join(dir, "project")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolver := profiles.NewResolver(filepath.Join(dir, "config"), nil)
+	lifecycle := &Lifecycle{profiles: resolver, home: dir}
+
+	for _, name := range []string{"project-codex", "EMHI_data", "论文调研", " 2026 数据整理 ", "My Agent (v2)"} {
+		_, validated, err := lifecycle.ValidateStart(StartRequest{
+			ProfileID: "codex",
+			Name:      name,
+			Cwd:       cwd,
+		})
+		if err != nil {
+			t.Fatalf("ValidateStart(%q) error = %v", name, err)
+		}
+		if validated.Name != strings.TrimSpace(name) {
+			t.Fatalf("ValidateStart(%q).Name = %q, want trimmed", name, validated.Name)
+		}
+	}
+	for _, bad := range []string{"", "   ", "bad\nname", "bad\x1bname", strings.Repeat("名", 129)} {
+		if _, _, err := lifecycle.ValidateStart(StartRequest{
+			ProfileID: "codex",
+			Name:      bad,
+			Cwd:       cwd,
+		}); err == nil {
+			t.Fatalf("ValidateStart(%q) unexpectedly succeeded", bad)
+		}
+	}
+
+	// Valid unused ASCII handle is preserved verbatim.
+	if got := deriveHerdrAgentHandle("project-codex", "codex", nil); got != "project-codex" {
+		t.Fatalf("deriveHerdrAgentHandle(project-codex) = %q", got)
+	}
+	// Uppercase, spaces, leading digits, Chinese, and collisions all map to unique valid handles.
+	panes := []herdr.Pane{{Name: "emhi_data"}, {Name: "emhi_data-2"}}
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"EMHI_data", "emhi_data-3"},
+		{"2026 数据整理", "codex-2026"},
+	} {
+		got := deriveHerdrAgentHandle(tc.name, "codex", panes)
+		if got != tc.want || !agentNamePattern.MatchString(got) {
+			t.Fatalf("deriveHerdrAgentHandle(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	for _, name := range []string{"论文调研", strings.Repeat("A", 60), "!!!"} {
+		got := deriveHerdrAgentHandle(name, "codex", panes)
+		if !agentNamePattern.MatchString(got) {
+			t.Fatalf("deriveHerdrAgentHandle(%q) = %q did not match Herdr handle pattern", name, got)
+		}
+		panes = append(panes, herdr.Pane{Name: got})
+		next := deriveHerdrAgentHandle(name, "codex", panes)
+		if next == got || !agentNamePattern.MatchString(next) {
+			t.Fatalf("collision retry for %q produced invalid/duplicate handle %q", name, next)
+		}
 	}
 }
 

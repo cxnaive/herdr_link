@@ -592,24 +592,26 @@ func (d *Dispatcher) handleStop(ctx context.Context, receivedAt time.Time, reque
 }
 
 func (d *Dispatcher) handleTabRename(ctx context.Context, receivedAt time.Time, requestID, paneID string, message map[string]any) *CommandResult {
-	label := strings.TrimSpace(stringValue(message, "name"))
 	if paneID == "" {
 		return d.fail(requestID, "agent_rename", paneID, "Agent is required")
 	}
-	if label == "" {
+	label, err := validatePanelName(stringValue(message, "name"))
+	if err != nil {
 		return d.fail(requestID, "agent_rename", paneID, "Tab name is required")
 	}
 	agent, ok := d.state.Agent(paneID)
 	if !ok || agent.TabID == "" {
 		return d.fail(requestID, "agent_rename", paneID, "Tab is unavailable")
 	}
+	terminalID := agent.TerminalID
 	result := d.schedule(ctx, ScheduleOptions{
 		Command: d.command(ctx, receivedAt, requestID, CommandTabRename, paneID, commandDeadline, label),
-	}, EffectFunc(func(effectCtx context.Context, token WorkerToken) EffectResult {
-		if stale := d.paneSessionCurrent(token, requestID, "agent_rename"); stale != nil {
-			return EffectResult{Result: stale}
+	}, EffectFunc(func(effectCtx context.Context, _ WorkerToken) EffectResult {
+		current, exists := d.state.Agent(paneID)
+		if !exists || current.TabID == "" || (terminalID != "" && current.TerminalID != terminalID) {
+			return EffectResult{Result: d.fail(requestID, "agent_rename", paneID, "Tab is unavailable")}
 		}
-		if err := d.herdr.TabRename(effectCtx, agent.TabID, label); err != nil {
+		if err := d.herdr.TabRename(effectCtx, current.TabID, label); err != nil {
 			return EffectResult{Result: d.failErr(requestID, "agent_rename", paneID, err)}
 		}
 		return EffectResult{Result: completed(requestID, "agent_rename", paneID, nil)}
@@ -679,7 +681,7 @@ func (d *Dispatcher) handleAgentStart(ctx context.Context, receivedAt time.Time,
 	request := StartRequest{
 		ProfileID:     stringValue(message, "profile_id"),
 		WorkspaceID:   stringValue(message, "workspace_id"),
-		Name:          stringValue(message, "name"),
+		Name:          strings.TrimSpace(stringValue(message, "name")),
 		Cwd:           stringValue(message, "cwd"),
 		Prompt:        stringValue(message, "prompt"),
 		HermesProfile: stringValue(message, "hermes_profile"),

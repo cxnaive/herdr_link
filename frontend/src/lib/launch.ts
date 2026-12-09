@@ -1,5 +1,8 @@
 export function validAgentName(value: unknown): boolean {
-  return /^[a-z][a-z0-9_-]{0,31}$/.test(String(value || ''));
+  const trimmed = String(value || '').trim();
+  return trimmed.length > 0
+    && Array.from(trimmed).length <= 128
+    && !/[\u0000-\u001f\u007f-\u009f]/.test(trimmed);
 }
 
 export function launchNamePart(value: unknown, fallback: string): string {

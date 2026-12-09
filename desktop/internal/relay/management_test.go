@@ -64,6 +64,15 @@ func TestManagementPermissionsSettingsAndNames(t *testing.T) {
 		if _, err := RenamePayload(name); err == nil {
 			t.Fatal("invalid name accepted")
 		}
+		if _, err := LaunchPayload(Workspace{ID: "w", ServerSessionID: "primary", Cwd: "/work"}, "codex", name, "", "", false); err == nil {
+			t.Fatalf("invalid launch name accepted: %q", name)
+		}
+	}
+	for _, name := range []string{"EMHI_data", "论文调研", " 2026 数据整理 "} {
+		p, err := LaunchPayload(Workspace{ID: "w", ServerSessionID: "primary", Cwd: "/work"}, "codex", name, "", "", false)
+		if err != nil || p["name"] != strings.TrimSpace(name) {
+			t.Fatalf("natural launch name %q rejected: payload=%v err=%v", name, p, err)
+		}
 	}
 	s := AgentSettings{Available: true, Revision: "rev", Models: []ModelOption{{Model: "m", Efforts: []EffortOption{{Value: "high"}}}}}
 	p, err := s.Payload("m", "high")

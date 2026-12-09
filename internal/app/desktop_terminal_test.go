@@ -141,6 +141,61 @@ func TestActiveDesktopTerminalBindingSurvivesAgentAndSessionTransitions(t *testi
 	}
 }
 
+func TestAgentRenameUsesLiveTerminalTarget(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	state := coordinator.NewState(logger)
+	state.CommitInventory([]*coordinator.AgentState{{
+		PaneID:          "w1:p1",
+		TerminalID:      "term-1",
+		ServerSessionID: "primary",
+		Agent:           "omp",
+		SessionID:       "sess-1",
+		BindingEpoch:    1,
+		Cwd:             "/work/a",
+		Status:          "working",
+	}}, state.RevisionCounter())
+	initial, _ := state.Agent("w1:p1")
+	captured := protocol.TargetRef{
+		ServerSessionID: "primary",
+		PaneID:          initial.PaneID,
+		TerminalID:      initial.TerminalID,
+		Generation:      initial.Generation,
+		AgentSessionID:  initial.SessionID,
+		BindingEpoch:    initial.BindingEpoch,
+	}
+
+	// Simulate cwd, session, binding epoch, and generation updates on the same PTY.
+	state.CommitInventory([]*coordinator.AgentState{{
+		PaneID:          "w1:p1",
+		TerminalID:      "term-1",
+		ServerSessionID: "primary",
+		Agent:           "omp",
+		SessionID:       "sess-2",
+		BindingEpoch:    5,
+		Cwd:             "/work/b",
+		Status:          "done",
+	}}, state.RevisionCounter())
+
+	renameIn := protocol.Inbound{Type: "agent_rename", PaneID: "w1:p1", Target: &captured}
+	if !usesLiveTerminalTarget(renameIn) {
+		t.Fatal("agent_rename should use live terminal target matching")
+	}
+	if err := validateTerminalStreamTarget(state, renameIn, true); err != nil {
+		t.Fatalf("agent_rename rejected after session/epoch/cwd change on same PTY: %v", err)
+	}
+
+	// Replaced TerminalID must still be rejected.
+	state.CommitInventory([]*coordinator.AgentState{{
+		PaneID:          "w1:p1",
+		TerminalID:      "term-2",
+		ServerSessionID: "primary",
+		Agent:           "omp",
+	}}, state.RevisionCounter())
+	if err := validateTerminalStreamTarget(state, renameIn, true); err == nil {
+		t.Fatal("agent_rename accepted after terminal replacement")
+	}
+}
+
 type fakeDesktopStream struct {
 	frames  chan directterminal.Frame
 	readErr error

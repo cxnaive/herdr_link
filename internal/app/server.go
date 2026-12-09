@@ -439,6 +439,10 @@ func isActiveDesktopTerminalStreamOp(inbound protocol.Inbound) bool {
 	}
 }
 
+func usesLiveTerminalTarget(inbound protocol.Inbound) bool {
+	return isActiveDesktopTerminalStreamOp(inbound) || inbound.Type == "agent_rename"
+}
+
 // validateTerminalStreamTarget validates that an already-attached native
 // terminal stream still points to the same live (server_session_id, pane_id,
 // terminal_id) PTY without breaking when the agent inside that terminal starts,
@@ -791,8 +795,8 @@ func (s *Server) Run(ctx context.Context) error {
 			return
 		}
 		_, authenticated := client.Identity()
-		activeTerminalStream := isActiveDesktopTerminalStreamOp(inbound)
-		if activeTerminalStream {
+		liveTerminalTarget := usesLiveTerminalTarget(inbound)
+		if liveTerminalTarget {
 			if targetErr := validateTerminalStreamTarget(s.state, inbound, authenticated); targetErr != nil {
 				admitted()
 				s.hub.Send(client, protocol.ErrorResponse(inbound.RequestID, *targetErr))
@@ -827,7 +831,7 @@ func (s *Server) Run(ctx context.Context) error {
 			if s.authorizeDeviceAction(client, scope.Action, inbound.DeviceID) != nil {
 				return errors.New("device is no longer authorized")
 			}
-			if activeTerminalStream {
+			if liveTerminalTarget {
 				if validateTerminalStreamTarget(s.state, inbound, authenticated) != nil {
 					return coordinator.ErrPaneReplaced
 				}

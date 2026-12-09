@@ -50,6 +50,9 @@ func TestAgentWriteGuardsAndPersistentUncertainty(t *testing.T) {
 	if a.agentWriteAllowed(m, agent, "agent_restart") {
 		t.Fatal("duplicate write allowed")
 	}
+	if !a.agentWriteAllowed(m, agent, "agent_rename") {
+		t.Fatal("rename should not be blocked by unrelated pending operation")
+	}
 	a.setOperation(key, "")
 	m.config.Auth.Role = "reader"
 	if a.agentWriteAllowed(m, agent, "agent_rename") {
@@ -57,23 +60,37 @@ func TestAgentWriteGuardsAndPersistentUncertainty(t *testing.T) {
 	}
 	m.config.Auth.Role = "controller"
 	m.inventoryReady = false
-	if a.agentWriteAllowed(m, agent, "agent_restart") {
+	if a.agentWriteAllowed(m, agent, "agent_restart") || a.agentWriteAllowed(m, agent, "agent_rename") {
 		t.Fatal("stale inventory allowed")
 	}
 	m.inventoryReady = true
 	changed := agent
 	changed.BindingEpoch++
-	if a.agentWriteAllowed(m, changed, "agent_rename") {
-		t.Fatal("binding epoch ignored")
+	if a.agentWriteAllowed(m, changed, "agent_restart") {
+		t.Fatal("binding epoch ignored for agent_restart")
+	}
+	if !a.agentWriteAllowed(m, changed, "agent_rename") {
+		t.Fatal("agent_rename should tolerate binding epoch changes on same terminal")
 	}
 	changed = agent
 	changed.Cwd = "/other"
-	if a.agentWriteAllowed(m, changed, "agent_rename") {
-		t.Fatal("workspace identity ignored")
+	if a.agentWriteAllowed(m, changed, "agent_restart") {
+		t.Fatal("workspace identity ignored for agent_restart")
+	}
+	if !a.agentWriteAllowed(m, changed, "agent_rename") {
+		t.Fatal("agent_rename should tolerate cwd changes on same terminal")
+	}
+	replaced := agent
+	replaced.TerminalID = "term-other"
+	if a.agentWriteAllowed(m, replaced, "agent_rename") {
+		t.Fatal("agent_rename allowed on replaced terminal")
 	}
 	chat.uncertain = true
 	if a.agentWriteAllowed(m, agent, "agent_stop") {
 		t.Fatal("unconfirmed prompt allowed competing write")
+	}
+	if !a.agentWriteAllowed(m, agent, "agent_rename") {
+		t.Fatal("unconfirmed prompt should not block tab rename")
 	}
 	chat.uncertain = false
 	m.agents[0].BindingState = "conflict"
@@ -154,18 +171,18 @@ func TestNewAgentFailureIsVisibleAndPreservesForm(t *testing.T) {
 				t.Fatal("name input missing")
 			}
 			tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
-			tt.Type("EMHI_data")
 			d := a.management
+			d.name = "EMHI\ndata"
 			d.prompt = "保留这段任务"
 			d.arguments = "--model demo"
 			tt.Frame()
 			if err := tt.Click("创建 Agent"); err != nil {
 				t.Fatal(err)
 			}
-			if !tt.HasText("创建失败") || !tt.HasText("名称须以小写字母开头，最多 32 位，可含数字、_ 和 -") {
+			if !tt.HasText("创建失败") || !tt.HasText("名称须为 1–128 字，不能包含换行或控制字符") {
 				t.Fatal("validation failure not clearly displayed", tt.Texts())
 			}
-			if a.management != d || d.busy || d.name != "EMHI_data" || d.prompt != "保留这段任务" || d.arguments != "--model demo" {
+			if a.management != d || d.busy || d.name != "EMHI\ndata" || d.prompt != "保留这段任务" || d.arguments != "--model demo" {
 				t.Fatalf("failure closed or reset the form: same=%v busy=%v name=%q prompt=%q args=%q", a.management == d, d.busy, d.name, d.prompt, d.arguments)
 			}
 			if len(a.operations) != 0 || len(a.busyOperations) != 0 {
@@ -181,15 +198,15 @@ func TestNewAgentFailureIsVisibleAndPreservesForm(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// A corrected name reaches the storage guard, without a live write.
-			d.name = "emhi_data"
+			// A natural name (uppercase, Chinese, spaces) passes validation and reaches the storage guard.
+			d.name = "EMHI_data 论文调研"
 			m.capabilities = map[string]bool{"agent_launch_args_v1": true}
 			a.store = nil
 			tt.Frame()
 			if err := tt.Click("创建 Agent"); err != nil {
 				t.Fatal(err)
 			}
-			if !tt.HasText("创建失败") || !tt.HasText("加密存储尚未就绪") || tt.HasText("名称须以小写字母开头，最多 32 位，可含数字、_ 和 -") {
+			if !tt.HasText("创建失败") || !tt.HasText("加密存储尚未就绪") || tt.HasText("名称须为 1–128 字，不能包含换行或控制字符") {
 				t.Fatal("retry did not replace the previous error", tt.Texts())
 			}
 			if err := tt.Click("关闭"); err != nil {

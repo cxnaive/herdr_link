@@ -59,8 +59,6 @@ func RenamePayload(name string) (Message, error) {
 	return Message{"name": name}, nil
 }
 
-var launchName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-
 var driveAbsolute = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
 // RemoteDirectoryPath checks the Relay's path syntax, not the client's OS.
@@ -75,8 +73,9 @@ func LaunchPayload(w Workspace, profile, name, prompt, extra string, argsSupport
 	if profile == "" {
 		return nil, errors.New("请选择 Agent 类型")
 	}
-	if !launchName.MatchString(name) {
-		return nil, errors.New("名称须以小写字母开头，最多 32 位，可含数字、_ 和 -")
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 128 || strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, errors.New("名称须为 1–128 字，不能包含换行或控制字符")
 	}
 	if utf8.RuneCountInString(prompt) > 100000 {
 		return nil, errors.New("初始任务过长")
