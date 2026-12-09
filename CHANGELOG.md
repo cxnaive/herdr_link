@@ -5,6 +5,16 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-09
+
+### Changed
+- Allow natural display names (1–128 Unicode characters without control characters, including Chinese, uppercase, spaces, and leading digits) when creating a new Agent across Relay, Desktop, Android, and Web; Relay uses the chosen name directly as the Herdr tab label and automatically derives a unique valid internal Herdr handle (`[a-z][a-z0-9_-]{0,31}`).
+- Relax `agent_rename` guards across Relay, Desktop, and Android to anchor on the live terminal `(server_session_id, pane_id, terminal_id)` instead of blocking tab renames on `cwd`, `generation`, `agent_session_id`, `binding_epoch`, or unrelated pending/unconfirmed prompt and lifecycle operations.
+- Multi-device native terminal takeover and auto-release: Relay now cleanly transfers terminal control to a newly connecting controller on the same Relay (notifying the previous client with an explicit takeover reason and retrying briefly during Herdr socket release), propagates external Herdr rejection/close reasons (`ErrRejected` / `ErrClosed`), and Desktop automatically releases its background terminal attachment when returning to Conversation view or switching to another Agent/computer.
+
+### Fixed
+- Open conversation transcript files on Windows with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` (`source_open_windows.go`) and include `fileIdentity` in `ChangeToken`, preventing Relay's live transcript polling from causing `EPERM`/`EBUSY` failures during OMP's atomic `.jsonl` rewrites (`writeLinesAtomic`) and ensuring replaced transcripts refresh immediately.
+
 ## [0.3.7] - 2026-12-08
 
 ### Added
