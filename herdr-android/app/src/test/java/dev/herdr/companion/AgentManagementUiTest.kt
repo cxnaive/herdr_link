@@ -85,10 +85,10 @@ class AgentManagementUiTest {
         var payload: JSONObject? = null; var reply: ManagementReply? = null
         val dialog = AgentManagementDialogs.launch(activity, ws, JSONArray().put(JSONObject().put("id", "codex").put("label", "Codex")), launchArgsSupported = true) { value, done -> payload = value; reply = done }; idle()
         val inputs = views(dialog.window!!.decorView).filterIsInstance<EditText>(); assertEquals(3, inputs.size)
-        inputs.first().setText("Writer"); dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); assertNull(payload)
-        inputs.first().setText("writer-2"); inputs[1].setText("--no-daemon"); inputs.last().setText("调研论文")
+        inputs.first().setText("   "); dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); assertNull(payload)
+        inputs.first().setText("论文调研 Writer"); inputs[1].setText("--no-daemon"); inputs.last().setText("调研论文")
         draw("workspace-launch", dialog)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); assertEquals("workspace-two", payload!!.getString("workspace_id")); assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); assertEquals("workspace-two", payload!!.getString("workspace_id")); assertEquals("论文调研 Writer", payload!!.getString("name")); assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled)
         assertEquals("--no-daemon", payload!!.getJSONArray("agent_args").getString(0)); assertTrue(inputs.none { it.isEnabled })
         reply!!(null, "请求超时，执行结果未确认"); assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled); assertTrue(dialog.isShowing)
         dialog.dismiss(); controller.pause().stop().destroy()
