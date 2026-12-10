@@ -5,6 +5,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Allow Relay to read Kimi Code 2.9+ `wire.jsonl` journals containing non-structural runtime, telemetry, permission, plan-mode, and file-history records (such as `environment.set_binding`, `profile.bind`, `usage.record`, and `token_counting.*`) while continuing to fail closed on unknown `context.*`, `agent.*`, `human.*`, `branch.*`, and loop-event structural mutations.
+
 ## [0.3.8] - 2026-12-09
 
 ### Changed

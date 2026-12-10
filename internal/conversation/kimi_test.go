@@ -130,6 +130,11 @@ func TestKimiMalformedAndUnsupportedDerivatives(t *testing.T) {
 		"oversized":             header + `{"type":"context.append_message","message":{"role":"user","content":"` + strings.Repeat("x", maxKimiRecord) + `"}}` + "\n",
 		"deep":                  header + strings.Repeat("[", 33) + "0" + strings.Repeat("]", 33) + "\n",
 		"unknown structural":    header + "{\"type\":\"context.replace\"}\n",
+		"unknown loop event":    header + "{\"type\":\"context.append_loop_event\",\"event\":{\"type\":\"step.rewind\"}}\n",
+		"unknown agent record":  header + "{\"type\":\"agent.rewound\"}\n",
+		"unknown human record":  header + "{\"type\":\"human.edited\"}\n",
+		"unknown branch record": header + "{\"type\":\"branch.switched\"}\n",
+		"non-main runtime":      header + "{\"type\":\"usage.record\",\"agentId\":\"subagent\"}\n",
 		"human only":            header + "{\"type\":\"agent.message.appended\",\"message\":{\"message\":{\"role\":\"assistant\",\"content\":\"DO_NOT_EXPORT_HUMAN\"}}}\n",
 		"switch prefix":         strings.Join(lines[:10], "\n") + "\n",
 		"switch pair prefix":    strings.Join(lines[:11], "\n") + "\n",
@@ -159,6 +164,64 @@ func TestKimiMalformedAndUnsupportedDerivatives(t *testing.T) {
 	withCandidate = strings.ReplaceAll(withCandidate, `"legacyUndoLine":18`, `"legacyUndoLine":19`)
 	if result := projectKimi(t.Context(), []byte(withCandidate)); result.code != "" || len(result.entries) != 4 {
 		t.Fatalf("candidate line numbering: %+v", result)
+	}
+	withRuntime := strings.Replace(branches, lines[1], "{\"type\":\"environment.set_binding\",\"agentId\":\"main\",\"environmentId\":\"local\"}\n"+lines[1], 1)
+	withRuntime = strings.ReplaceAll(withRuntime, `"line":5`, `"line":6`)
+	withRuntime = strings.ReplaceAll(withRuntime, `"line":12`, `"line":13`)
+	withRuntime = strings.ReplaceAll(withRuntime, `"legacyUndoLine":11`, `"legacyUndoLine":12`)
+	withRuntime = strings.ReplaceAll(withRuntime, `"legacyUndoLine":18`, `"legacyUndoLine":19`)
+	if result := projectKimi(t.Context(), []byte(withRuntime)); result.code != "" || len(result.entries) != 4 {
+		t.Fatalf("runtime record branch line numbering: %+v", result)
+	}
+}
+
+func TestKimiIgnoresNonStructuralRuntimeRecords(t *testing.T) {
+	wire := strings.Join([]string{
+		`{"type":"metadata","protocol_version":"1.5","created_at":1796870875801,"min_protocol_version":"1.5"}`,
+		`{"type":"environment.set_binding","agentId":"main","environmentId":"local","time":1796870875855}`,
+		`{"type":"changeNotifier.snapshot","agentId":"main","skillsHash":"abc","time":1796870875891}`,
+		`{"type":"profile.bind","agentId":"main","systemPrompt":"DO_NOT_EXPORT_SYSTEM_PROMPT","time":1796870875892}`,
+		`{"type":"permission.set_mode","agentId":"main","mode":"manual","time":1796870875893}`,
+		`{"type":"turn.prompt","agentId":"main","turnId":0,"time":1796870876049}`,
+		`{"type":"context.append_message","agentId":"main","message":{"id":"msg_1","role":"user","content":[{"type":"text","text":"Check Kimi 2.9"}],"origin":{"kind":"user"}},"time":1796870876050}`,
+		`{"type":"plugin.session_start","agentId":"main","content":"DO_NOT_EXPORT_PLUGIN","time":1796870876071}`,
+		`{"type":"tools.settled","agentId":"main","tools":[],"time":1796870876072}`,
+		`{"type":"tool_select.initialized","agentId":"main","tools":[],"time":1796870876073}`,
+		`{"type":"llm.tools_snapshot","agentId":"main","hash":"def","tools":[],"time":1796870876074}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"step-1","turnId":"0","step":1},"time":1796870876080}`,
+		`{"type":"usage.record","agentId":"main","model":"kimi-code/k3.1-pro","usage":{"output":12},"time":1796870876081}`,
+		`{"type":"token_counting.measured","agentId":"main","length":4,"tokens":1200,"time":1796870876082}`,
+		`{"type":"tools.update_store","agentId":"main","key":"todo","value":"DO_NOT_EXPORT_STORE","time":1796870876083}`,
+		`{"type":"plan_mode.enter","agentId":"main","id":"plan-1","time":1796870876084}`,
+		`{"type":"interaction.request","agentId":"main","id":"int-1","kind":"approval","time":1796870876085}`,
+		`{"type":"interaction.resolved","agentId":"main","id":"int-1","response":"allow","time":1796870876086}`,
+		`{"type":"permission.record_approval_result","agentId":"main","action":"DO_NOT_EXPORT_SECRET","result":"allow","time":1796870876087}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.call","uuid":"tc-1","stepUuid":"step-1","toolCallId":"call-1","name":"Bash","args":{"command":"echo ok"}},"time":1796870876088}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.result","toolCallId":"call-1","result":{"output":"ok","durationMs":5}},"time":1796870876089}`,
+		`{"type":"file_history.tracked","agentId":"main","path":"/tmp/DO_NOT_EXPORT_FILE","time":1796870876090}`,
+		`{"type":"plan.revision","agentId":"main","id":"plan-1","version":1,"time":1796870876091}`,
+		`{"type":"plan_mode.exit","agentId":"main","time":1796870876092}`,
+		`{"type":"file_history.checkpoint","agentId":"main","phase":"end","entries":[],"time":1796870876093}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","uuid":"cp-1","stepUuid":"step-1","part":{"type":"text","text":"All good."}},"time":1796870876094}`,
+		`{"type":"turn.cancel","agentId":"main","turnId":0,"reason":"user_cancelled","time":1796870876095}`,
+		`{"type":"interruptionReminder.requested","agentId":"main","turnId":0,"time":1796870876096}`,
+		`{"type":"interruptionReminder.recorded","agentId":"main","turnId":0,"time":1796870876097}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.end","uuid":"step-1","finishReason":"stop"},"time":1796870876098}`,
+		`{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","time":1796870876099}`,
+		`{"type":"token_counting.turn_recorded","agentId":"main","turnId":0,"length":6,"tokens":1500,"time":1796870876100}`,
+		`{"type":"prompt.aborted","agentId":"main","promptId":"msg_0","time":1796870876101}`,
+		`{"type":"prompt.completed","agentId":"main","promptId":"msg_1","reason":"completed","time":1796870876102}`,
+	}, "\n") + "\n"
+	result := projectKimi(t.Context(), []byte(wire))
+	if result.code != "" {
+		t.Fatalf("unexpected rejection: %s", result.code)
+	}
+	if len(result.entries) != 2 || result.entries[0].Role != "user" || result.entries[0].Text != "Check Kimi 2.9" || result.entries[1].Role != "assistant" || result.entries[1].Text != "All good." || len(result.entries[1].Tools) != 1 || result.entries[1].Tools[0].Name != "Bash" || result.entries[1].Tools[0].Output != "ok" {
+		t.Fatalf("unexpected entries: %+v", result.entries)
+	}
+	raw, _ := json.Marshal(result.entries)
+	if bytes.Contains(raw, []byte("DO_NOT_EXPORT_")) {
+		t.Fatalf("leaked non-structural runtime payload: %s", raw)
 	}
 }
 

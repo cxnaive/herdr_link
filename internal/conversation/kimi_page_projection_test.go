@@ -25,6 +25,7 @@ func kimiPageCorpus(t *testing.T) map[string][]byte {
 	}
 	cases := map[string][]byte{
 		"messages":         []byte(header + message("user", "Prompt") + message("assistant", "Answer")),
+		"runtime-records":  []byte(header + "{\"type\":\"environment.set_binding\",\"agentId\":\"main\",\"environmentId\":\"local\"}\n{\"type\":\"profile.bind\",\"agentId\":\"main\",\"systemPrompt\":\"DO_NOT_EXPORT\"}\n" + message("user", "Prompt") + "{\"type\":\"usage.record\",\"agentId\":\"main\"}\n" + message("assistant", "Answer") + "{\"type\":\"prompt.completed\",\"agentId\":\"main\"}\n"),
 		"empty-tail":       []byte(header + message("user", "Prompt") + strings.Repeat(message("assistant", " \r\u0000\x1b[0m"), 70)),
 		"empty-user":       []byte(header + message("user", nil) + message("user", []any{map[string]any{"type": "text", "text": ""}, map[string]any{"type": "text", "text": ""}})),
 		"long-unicode":     []byte(header + message("assistant", strings.Repeat(" café\x1b[32m", 20000))),

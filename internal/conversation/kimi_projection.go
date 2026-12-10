@@ -81,8 +81,19 @@ func kimiSwitchTimes(records ...map[string]any) bool {
 	return true
 }
 
+func kimiStructuralNamespace(typeName string) bool {
+	if typeName == "context" || typeName == "agent" || typeName == "human" || typeName == "branch" {
+		return true
+	}
+	return strings.HasPrefix(typeName, "context.") ||
+		strings.HasPrefix(typeName, "agent.") ||
+		strings.HasPrefix(typeName, "human.") ||
+		strings.HasPrefix(typeName, "branch.")
+}
+
 func kimiKnownRecord(raw map[string]any) bool {
-	switch stringValue(raw["type"]) {
+	typeName := stringValue(raw["type"])
+	switch typeName {
 	case "", "metadata", "context.append_message", "context.undo", "context.undone", "context.clear", "context.apply_compaction", "agent.switched", "agent.message.appended", "agent.turn.started", "agent.turn.ended", "human.message.appended", "human.turn.started", "human.turn.ended", "turn.prompt", "turn.steer", "turn.ended", "forked":
 		return true
 	case "context.append_loop_event":
@@ -91,8 +102,12 @@ func kimiKnownRecord(raw map[string]any) bool {
 		case "step.begin", "content.part", "tool.call", "tool.result", "step.end":
 			return true
 		}
+		return false
 	}
-	return false
+	// Ignore non-structural runtime/telemetry records (such as Kimi 2.9+ profile,
+	// usage, token_counting, tools, permission, plan_mode, prompt, file_history)
+	// while failing closed on unknown context/agent/human/branch mutations.
+	return !kimiStructuralNamespace(typeName)
 }
 
 func kimiChain(records []kimiRecord) ([]int, string) {
@@ -508,7 +523,9 @@ func validateKimi(ctx context.Context, data []byte) kimiPageProjection {
 			humanSeen = true
 		case "turn.prompt", "turn.steer", "turn.ended", "forked":
 		default:
-			result.code = "unsupported_structure"
+			if kimiStructuralNamespace(typeName) {
+				result.code = "unsupported_structure"
+			}
 		}
 		if result.code != "" {
 			break
