@@ -19,15 +19,17 @@ import (
 // <data root>/conversations/<conversation-id>.db. The `steps` table holds one
 // row per step with a protobuf payload:
 //
-//	step_type 14: user message      19.2 = text
+//	step_type 14: user message      19.2 = text (or 19.3.1 item text after compaction)
 //	step_type 15: assistant step    20.1 = reply text, 20.7 = tool call
 //	                                (7.1 id, 7.2 name, 7.3 JSON arguments)
 //	step_type 132: tool result      metadata 4.1 = tool call id
 //
 // Other step types (planner state, summaries) are not part of the transcript.
 const (
-	agyQueryTimeout = 10 * time.Second
-	maxAgyOutput    = 8 * 1024 * 1024
+	agyQueryTimeout     = 10 * time.Second
+	maxAgyOutput        = 8 * 1024 * 1024
+	defaultMaxAgyScan   = 16384
+	agyMinBackfillBatch = 60
 
 	agyStepUser      = 14
 	agyStepAssistant = 15
@@ -38,9 +40,10 @@ const (
 )
 
 type agyReader struct {
-	home     string
-	binary   string
-	executor sqliteexec.Executor
+	home        string
+	binary      string
+	executor    sqliteexec.Executor
+	maxScanRows int
 }
 
 type agyRow struct {
@@ -109,6 +112,13 @@ func (r *agyReader) databasePaths(sessionID string) []string {
 	return paths
 }
 
+func (r *agyReader) scanRowLimit() int {
+	if r.maxScanRows > 0 {
+		return r.maxScanRows
+	}
+	return defaultMaxAgyScan
+}
+
 func (r *agyReader) readFromContext(ctx context.Context, database, before string, limit int) ([]Entry, bool, bool, agyPageMeta, string) {
 	var cursor int64 = -1
 	if before != "" {
@@ -124,36 +134,103 @@ func (r *agyReader) readFromContext(ctx context.Context, database, before string
 	if limit > maxPageSize {
 		limit = maxPageSize
 	}
-	cursorFilter := ""
-	if cursor >= 0 {
-		cursorFilter = fmt.Sprintf(" AND idx < %d", cursor)
-	}
-	query := fmt.Sprintf(
-		`SELECT (SELECT schema_version FROM pragma_schema_version) AS schema_version,`+
-			`idx,step_type,hex(step_payload) AS payload_hex,'' AS metadata_hex,0 AS has_more `+
-			`FROM steps WHERE step_type IN (%d,%d)%s ORDER BY idx DESC LIMIT %d;`,
-		agyStepUser, agyStepAssistant, cursorFilter, limit+1,
-	)
-	rows, code := r.queryRows(ctx, database, query)
-	if code != "" {
-		return nil, false, false, agyPageMeta{}, code
-	}
-	hasMore := len(rows) > limit
-	if hasMore {
-		rows = rows[:limit]
-	}
+	scanCtx, cancel := context.WithTimeout(ctx, agyQueryTimeout)
+	defer cancel()
+
+	// Compacted Antigravity histories can contain long runs of step_type 14/15
+	// rows stripped of visible text and tool calls. Scan backward in bounded
+	// batches until we collect a full page and know whether an older visible
+	// entry exists, so pagination never returns an empty page with hasMore=true.
+	maxScan := max(r.scanRowLimit(), limit+1)
+	entries := make([]Entry, 0, limit)
+	entryIdxs := make([]int64, 0, limit)
 	meta := agyPageMeta{Total: UnknownTotal}
-	if len(rows) > 0 {
-		meta.SchemaVersion = rows[0].SchemaVersion
-		meta.OldestIdx = rows[len(rows)-1].Idx
+	haveSchema := false
+	hasMore := false
+	corrupt := false
+	scanned := 0
+	nextCursor := cursor
+	batchLimit := limit + 1
+
+	for scanned < maxScan {
+		cursorFilter := ""
+		if nextCursor >= 0 {
+			cursorFilter = fmt.Sprintf(" AND idx < %d", nextCursor)
+		}
+		fetch := min(batchLimit, maxScan-scanned)
+		query := fmt.Sprintf(
+			`SELECT (SELECT schema_version FROM pragma_schema_version) AS schema_version,`+
+				`idx,step_type,hex(step_payload) AS payload_hex,'' AS metadata_hex,0 AS has_more `+
+				`FROM steps WHERE step_type IN (%d,%d)%s ORDER BY idx DESC LIMIT %d;`,
+			agyStepUser, agyStepAssistant, cursorFilter, fetch,
+		)
+		rows, code := r.queryRows(scanCtx, database, query)
+		if code != "" {
+			return nil, false, false, agyPageMeta{}, code
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if !haveSchema {
+				meta.SchemaVersion = row.SchemaVersion
+				haveSchema = true
+			} else if row.SchemaVersion != meta.SchemaVersion {
+				return nil, false, false, agyPageMeta{}, "source_changed"
+			}
+			scanned++
+			nextCursor = row.Idx
+			entry, visible, rowCorrupt := parseAgyRow(row)
+			corrupt = corrupt || rowCorrupt
+			if !visible {
+				continue
+			}
+			if len(entries) < limit {
+				entries = append(entries, entry)
+				entryIdxs = append(entryIdxs, row.Idx)
+				continue
+			}
+			hasMore = true
+			break
+		}
+		if hasMore || len(rows) < fetch {
+			break
+		}
+		if scanned >= maxScan {
+			return nil, false, false, agyPageMeta{}, "output_limit"
+		}
+		if batchLimit < agyMinBackfillBatch {
+			batchLimit = min(agyMinBackfillBatch, maxPageSize+1)
+		}
 	}
-	for left, right := 0, len(rows)-1; left < right; left, right = left+1, right-1 {
-		rows[left], rows[right] = rows[right], rows[left]
+
+	for left, right := 0, len(entries)-1; left < right; left, right = left+1, right-1 {
+		entries[left], entries[right] = entries[right], entries[left]
+		entryIdxs[left], entryIdxs[right] = entryIdxs[right], entryIdxs[left]
 	}
-	entries, corrupt := parseAgyRows(rows)
-	if len(rows) > 0 && len(entries) > 0 {
-		if toolCorrupt := r.attachToolResults(ctx, database, rows[0].Idx, rows[len(rows)-1].Idx, entries); toolCorrupt {
-			corrupt = true
+	if len(entryIdxs) > 0 {
+		meta.OldestIdx = entryIdxs[0]
+		var toolLo, toolHi int64
+		hasTools := false
+		for i, entry := range entries {
+			if len(entry.Tools) == 0 {
+				continue
+			}
+			if !hasTools {
+				toolLo, toolHi, hasTools = entryIdxs[i], entryIdxs[i], true
+			} else {
+				if entryIdxs[i] < toolLo {
+					toolLo = entryIdxs[i]
+				}
+				if entryIdxs[i] > toolHi {
+					toolHi = entryIdxs[i]
+				}
+			}
+		}
+		if hasTools {
+			if toolCorrupt := r.attachToolResults(scanCtx, database, toolLo, toolHi, entries); toolCorrupt {
+				corrupt = true
+			}
 		}
 	}
 	return entries, hasMore, corrupt, meta, ""
@@ -225,45 +302,63 @@ func (r *agyReader) attachToolResults(ctx context.Context, database string, lo, 
 	return corrupt
 }
 
-func parseAgyRows(rows []agyRow) ([]Entry, bool) {
-	entries := make([]Entry, 0, len(rows))
-	corrupt := false
-	for _, row := range rows {
-		raw, err := hex.DecodeString(row.PayloadHex)
-		if err != nil {
-			corrupt = true
-			continue
-		}
-		step, ok := parsePB(raw)
-		if !ok {
-			corrupt = true
-			continue
-		}
-		var entry Entry
-		var stepCorrupt bool
-		switch row.StepType {
-		case agyStepUser:
-			entry, stepCorrupt = parseAgyUser(step)
-		case agyStepAssistant:
-			entry, stepCorrupt = parseAgyAssistant(step)
-		default:
-			continue
-		}
-		corrupt = corrupt || stepCorrupt
-		if entry.Text == "" && len(entry.Tools) == 0 {
-			continue
-		}
-		entry.ID = strconv.FormatInt(row.Idx, 10)
-		entry.Timestamp = agyTimestamp(step)
-		entries = append(entries, entry)
+func parseAgyRow(row agyRow) (Entry, bool, bool) {
+	raw, err := hex.DecodeString(row.PayloadHex)
+	if err != nil {
+		return Entry{}, false, true
 	}
-	return entries, corrupt
+	step, ok := parsePB(raw)
+	if !ok {
+		return Entry{}, false, true
+	}
+	var entry Entry
+	var stepCorrupt bool
+	switch row.StepType {
+	case agyStepUser:
+		entry, stepCorrupt = parseAgyUser(step)
+	case agyStepAssistant:
+		entry, stepCorrupt = parseAgyAssistant(step)
+	default:
+		return Entry{}, false, false
+	}
+	if entry.Text == "" && len(entry.Tools) == 0 {
+		return Entry{}, false, stepCorrupt
+	}
+	entry.ID = strconv.FormatInt(row.Idx, 10)
+	entry.Timestamp = agyTimestamp(step)
+	return entry, true, stepCorrupt
 }
 
 func parseAgyUser(step []pbField) (Entry, bool) {
-	text, _ := pbPath(step, 19, 2)
-	body, truncated := clampText(sanitizeText(agyString(text)), maxEntryBytes)
-	return Entry{Role: "user", Text: body, Truncated: truncated}, false
+	userMsg, ok := pbBytes(step, 19)
+	if !ok {
+		return Entry{Role: "user"}, false
+	}
+	fields, ok := parsePB(userMsg)
+	if !ok {
+		return Entry{Role: "user"}, true
+	}
+	var raw string
+	if text, ok := pbBytes(fields, 2); ok {
+		raw = agyString(text)
+	}
+	corrupt := false
+	if strings.TrimSpace(raw) == "" {
+		var parts strings.Builder
+		for _, item := range pbAll(fields, 3) {
+			itemFields, ok := parsePB(item)
+			if !ok {
+				corrupt = true
+				continue
+			}
+			if part, ok := pbBytes(itemFields, 1); ok {
+				parts.WriteString(agyString(part))
+			}
+		}
+		raw = parts.String()
+	}
+	body, truncated := clampText(sanitizeText(raw), maxEntryBytes)
+	return Entry{Role: "user", Text: body, Truncated: truncated}, corrupt
 }
 
 func parseAgyAssistant(step []pbField) (Entry, bool) {

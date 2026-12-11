@@ -217,3 +217,115 @@ func TestParsePBRejectsMalformedInput(t *testing.T) {
 		}
 	}
 }
+
+func agyCompactedUserStep(seconds uint64, items ...string) []byte {
+	var msg []byte
+	for _, item := range items {
+		msg = append(msg, pbBytesField(3, pbBytesField(1, []byte(item)))...)
+	}
+	return pbJoin(pbVarintField(1, agyStepUser), pbBytesField(5, agyMeta(seconds, "")), pbBytesField(19, msg))
+}
+
+func agyCompactedEmptyAssistantStep(seconds uint64, reqID string) []byte {
+	return pbJoin(pbVarintField(1, agyStepAssistant), pbBytesField(5, agyMeta(seconds, "")),
+		pbBytesField(20, pbBytesField(15, []byte(reqID))))
+}
+
+func createAgyTestFixture(t *testing.T, sessionID string, steps []agyStep) (*Reader, *Browser) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv(agentroots.AgyListEnv, root)
+	conversations := filepath.Join(root, "conversations")
+	if err := os.MkdirAll(conversations, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	createAgyDatabase(t, filepath.Join(conversations, sessionID+".db"), steps)
+	reader := NewReader(t.TempDir())
+	browser, err := NewBrowser(reader, t.TempDir(), DefaultBrowserOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = browser.Close() })
+	return reader, browser
+}
+
+func TestAgyReaderSkipsCompactedEmptyRunsAndRecoversUserItems(t *testing.T) {
+	steps := []agyStep{
+		{typ: agyStepUser, payload: agyCompactedUserStep(1000, "earliest ", "compacted prompt")},
+	}
+	for i := 0; i < 10; i++ {
+		steps = append(steps, agyStep{typ: agyStepAssistant, payload: agyCompactedEmptyAssistantStep(uint64(1001+i), "req-early")})
+	}
+	steps = append(steps, agyStep{typ: agyStepAssistant, payload: agyAssistantStep(1020, "middle reply")})
+	for i := 0; i < 15; i++ {
+		steps = append(steps, agyStep{typ: agyStepAssistant, payload: agyCompactedEmptyAssistantStep(uint64(1021+i), "req-mid")})
+	}
+	steps = append(steps,
+		agyStep{typ: agyStepUser, payload: agyUserStep(1050, "latest prompt")},
+		agyStep{typ: agyStepAssistant, payload: agyAssistantStep(1051, "latest reply", [3]string{"call_9", "run_command", `{"cmd":"ok"}`})},
+		agyStep{typ: agyStepToolDone, payload: agyToolDoneStep(1052, "call_9"), metadata: agyMeta(1052, "call_9")},
+	)
+
+	_, browser := createAgyTestFixture(t, agySessionID, steps)
+	scope := BrowseScope{Provider: "agy", SessionID: agySessionID}
+
+	first, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 2})
+	if err != nil || !first.Available || !first.HasMore || first.NextCursor == "" || len(first.Entries) != 2 {
+		t.Fatalf("first = %#v, err = %v", first, err)
+	}
+	if first.Entries[0].Text != "latest prompt" || first.Entries[1].Text != "latest reply" || len(first.Entries[1].Tools) != 1 || first.Entries[1].Tools[0].State != "completed" {
+		t.Fatalf("first entries = %#v", first.Entries)
+	}
+
+	second, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 2, Cursor: first.NextCursor})
+	if err != nil || !second.Available || second.HasMore || second.NextCursor != "" || len(second.Entries) != 2 {
+		t.Fatalf("second = %#v, err = %v", second, err)
+	}
+	if second.Entries[0].Role != "user" || second.Entries[0].Text != "earliest compacted prompt" || second.Entries[1].Text != "middle reply" {
+		t.Fatalf("second entries = %#v", second.Entries)
+	}
+}
+
+func TestAgyReaderTrailingEmptyRowsDoNotClaimHasMore(t *testing.T) {
+	steps := make([]agyStep, 0, 12)
+	for i := 0; i < 10; i++ {
+		steps = append(steps, agyStep{typ: agyStepAssistant, payload: agyCompactedEmptyAssistantStep(uint64(1000+i), "req-empty")})
+	}
+	steps = append(steps,
+		agyStep{typ: agyStepUser, payload: agyUserStep(1020, "only prompt")},
+		agyStep{typ: agyStepAssistant, payload: agyAssistantStep(1021, "only reply")},
+	)
+	_, browser := createAgyTestFixture(t, agySessionID, steps)
+	scope := BrowseScope{Provider: "agy", SessionID: agySessionID}
+
+	page, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 2})
+	if err != nil || !page.Available || page.HasMore || page.NextCursor != "" || len(page.Entries) != 2 {
+		t.Fatalf("page = %#v, err = %v", page, err)
+	}
+
+	emptyOnly := make([]agyStep, 5)
+	for i := range emptyOnly {
+		emptyOnly[i] = agyStep{typ: agyStepAssistant, payload: agyCompactedEmptyAssistantStep(uint64(2000+i), "req-none")}
+	}
+	_, emptyBrowser := createAgyTestFixture(t, agySessionID, emptyOnly)
+	emptyPage, err := emptyBrowser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 2})
+	if err != nil || !emptyPage.Available || emptyPage.HasMore || emptyPage.NextCursor != "" || len(emptyPage.Entries) != 0 {
+		t.Fatalf("emptyPage = %#v, err = %v", emptyPage, err)
+	}
+}
+
+func TestAgyReaderScanLimitFailsBounded(t *testing.T) {
+	steps := make([]agyStep, 0, 30)
+	steps = append(steps, agyStep{typ: agyStepUser, payload: agyUserStep(1000, "too far back")})
+	for i := 0; i < 25; i++ {
+		steps = append(steps, agyStep{typ: agyStepAssistant, payload: agyCompactedEmptyAssistantStep(uint64(1001+i), "req-gap")})
+	}
+	reader, browser := createAgyTestFixture(t, agySessionID, steps)
+	reader.agy.maxScanRows = 10
+	scope := BrowseScope{Provider: "agy", SessionID: agySessionID}
+
+	page, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 2})
+	if err != nil || page.State != BrowseFailed || page.ReasonCode != "output_limit" || page.HasMore || page.NextCursor != "" {
+		t.Fatalf("bounded scan page = %#v, err = %v", page, err)
+	}
+}

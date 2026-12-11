@@ -6,6 +6,7 @@ project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Fix Antigravity (`agy`) history pagination across compacted conversations by scanning backward in bounded batches until a page of visible entries is filled and `has_more` is verified (preventing empty pages with a non-empty `next_cursor`), narrowing tool-result lookups to tool-bearing steps, and falling back to protobuf field `19.3` items when `19.2` is stripped on compacted user messages.
 - Allow Relay to read Kimi Code 2.9+ `wire.jsonl` journals containing non-structural runtime, telemetry, permission, plan-mode, and file-history records (such as `environment.set_binding`, `profile.bind`, `usage.record`, and `token_counting.*`) while continuing to fail closed on unknown `context.*`, `agent.*`, `human.*`, `branch.*`, and loop-event structural mutations.
 
 ## [0.3.8] - 2026-12-09
