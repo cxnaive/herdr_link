@@ -2237,7 +2237,7 @@ func (b *Browser) claudeChainPageAt(ctx context.Context, scope BrowseScope, limi
 		}
 		if b.pageSize(page) <= b.options.ResponseBytes || start >= boundary-1 {
 			if b.pageSize(page) > b.options.ResponseBytes && len(page.Entries) == 1 {
-				page.Entries[0] = boundBrowseEntry(page.Entries[0], b.options.ResponseBytes)
+				page.Entries[0] = boundBrowseEntry(page.Entries[0], b.singleEntryBudget(page))
 			}
 			return b.enforcePageBudget(page)
 		}

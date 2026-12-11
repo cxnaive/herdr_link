@@ -6,6 +6,7 @@ project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Raise Relay's tool-input capture limit from 64 KiB (`maxEntryBytes/2`) to 1 MiB (`maxToolInputBytes`) and default conversation page response budget (`ResponseBytes`) from 256 KiB to 1 MiB, fix `boundBrowseEntry` to shrink multiple oversized tools cumulatively (reserving page envelope headroom and preserving valid UTF-8) instead of dropping tool cards, and shrink oversized tools before deleting them in `enforcePageBudget`.
 - Fix Antigravity (`agy`) history pagination across compacted conversations by scanning backward in bounded batches until a page of visible entries is filled and `has_more` is verified (preventing empty pages with a non-empty `next_cursor`), narrowing tool-result lookups to tool-bearing steps, and falling back to protobuf field `19.3` items when `19.2` is stripped on compacted user messages.
 - Allow Relay to read Kimi Code 2.9+ `wire.jsonl` journals containing non-structural runtime, telemetry, permission, plan-mode, and file-history records (such as `environment.set_binding`, `profile.bind`, `usage.record`, and `token_counting.*`) while continuing to fail closed on unknown `context.*`, `agent.*`, `human.*`, `branch.*`, and loop-event structural mutations.
 

@@ -30,7 +30,7 @@ func TestMobileHistoryPagesStaySmallWithoutSkippingOlderMessages(t *testing.T) {
 			t.Fatalf("unavailable page: %+v", page.Error)
 		}
 		encoded, err := json.Marshal(page)
-		if err != nil || len(encoded) > 256*1024 {
+		if err != nil || len(encoded) > DefaultBrowserOptions().ResponseBytes {
 			t.Fatalf("mobile payload bytes=%d err=%v", len(encoded), err)
 		}
 		for _, entry := range page.Entries {
@@ -52,7 +52,7 @@ func TestMobileHistoryPagesStaySmallWithoutSkippingOlderMessages(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if len(seen) != count || pages < 10 {
+	if len(seen) != count || pages < 4 {
 		t.Fatalf("read %d/%d entries in %d pages", len(seen), count, pages)
 	}
 	for i := 0; i < count; i++ {

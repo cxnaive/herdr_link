@@ -329,3 +329,60 @@ func TestAgyReaderScanLimitFailsBounded(t *testing.T) {
 		t.Fatalf("bounded scan page = %#v, err = %v", page, err)
 	}
 }
+
+func TestAgyLargeToolInputPreservedUpToOneMiBPageBudget(t *testing.T) {
+	largeInput := `{"Path":"/tmp/large.go","Content":"` + strings.Repeat("a", 300*1024) + `"}`
+	steps := []agyStep{
+		{typ: agyStepUser, payload: agyUserStep(1000, "write large file")},
+		{typ: agyStepAssistant, payload: agyAssistantStep(1001, "Writing file.", [3]string{"call_big", "write_file", largeInput})},
+		{typ: agyStepToolDone, payload: agyToolDoneStep(1002, "call_big"), metadata: agyMeta(1002, "call_big")},
+	}
+	_, browser := createAgyTestFixture(t, agySessionID, steps)
+	scope := BrowseScope{Provider: "agy", SessionID: agySessionID}
+
+	page, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 10})
+	if err != nil || !page.Available || len(page.Entries) != 2 {
+		t.Fatalf("page = %#v, err = %v", page, err)
+	}
+	if page.Diagnostics.OmittedPayloads != 0 || page.Diagnostics.OmittedTools != 0 {
+		t.Fatalf("unexpected omissions for 300 KiB tool input: %#v", page.Diagnostics)
+	}
+	tool := page.Entries[1].Tools[0]
+	if tool.Truncated || len(tool.Input) < 300*1024 {
+		t.Fatalf("300 KiB tool input was truncated: truncated=%v len=%d", tool.Truncated, len(tool.Input))
+	}
+}
+
+func TestBoundBrowseEntryCumulativelyShrinksToolsBeforeOmitting(t *testing.T) {
+	// Four 300 KiB tools exceed the 1 MiB response budget combined; cumulative
+	// shrinking must keep all four tool cards instead of dropping them.
+	big := `{"Content":"` + strings.Repeat("b", 300*1024) + `"}`
+	steps := []agyStep{
+		{typ: agyStepUser, payload: agyUserStep(1000, "batch write")},
+		{typ: agyStepAssistant, payload: agyAssistantStep(1001, "Running four writes.",
+			[3]string{"c1", "write_file", big},
+			[3]string{"c2", "write_file", big},
+			[3]string{"c3", "write_file", big},
+			[3]string{"c4", "write_file", big},
+		)},
+	}
+	_, browser := createAgyTestFixture(t, agySessionID, steps)
+	scope := BrowseScope{Provider: "agy", SessionID: agySessionID}
+
+	page, err := browser.ReadPage(context.Background(), BrowseRequest{Scope: scope, Limit: 10})
+	if err != nil || !page.Available || len(page.Entries) != 1 {
+		t.Fatalf("page = %#v, err = %v", page, err)
+	}
+	if len(page.Entries[0].Tools) != 4 {
+		t.Fatalf("tools = %d, want all 4 preserved after shrinking", len(page.Entries[0].Tools))
+	}
+	if page.Diagnostics.OmittedTools != 0 || page.Diagnostics.OmittedPayloads == 0 {
+		t.Fatalf("diagnostics = %#v, want OmittedTools=0 and OmittedPayloads>0", page.Diagnostics)
+	}
+	if size := browser.pageSize(page); size > DefaultBrowserOptions().ResponseBytes {
+		t.Fatalf("page size %d exceeded ResponseBytes %d", size, DefaultBrowserOptions().ResponseBytes)
+	}
+	if !page.HasMore || page.NextCursor == "" {
+		t.Fatalf("older user prompt should remain paginated: hasMore=%v cursor=%q", page.HasMore, page.NextCursor)
+	}
+}

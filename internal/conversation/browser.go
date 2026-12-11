@@ -136,7 +136,7 @@ func DefaultBrowserOptions() BrowserOptions {
 		MaxRecordBytes:       16 * 1024 * 1024,
 		DefaultPageSize:      defaultPageSize,
 		MaxPageSize:          maxPageSize,
-		ResponseBytes:        256 * 1024,
+		ResponseBytes:        1024 * 1024,
 		ActiveWorkers:        1,
 		QueuedPreparations:   4,
 		InterestLease:        30 * time.Second,
@@ -1279,11 +1279,22 @@ func browseOmissions(original, fitted []projectedEntry) (int, int) {
 		if len(before.Tools) > len(entry.Entry.Tools) {
 			tools += len(before.Tools) - len(entry.Entry.Tools)
 		}
-		if before.Text != entry.Entry.Text || before.Truncated != entry.Entry.Truncated || len(before.Tools) != len(entry.Entry.Tools) {
+		if before.Text != entry.Entry.Text || before.Truncated != entry.Entry.Truncated || !reflect.DeepEqual(before.Tools, entry.Entry.Tools) {
 			payloads++
 		}
 	}
 	return tools, payloads
+}
+
+func (b *Browser) singleEntryBudget(page BrowsePage) int {
+	envelope := page
+	envelope.Entries = nil
+	// Reserve a small margin so incremented diagnostic fields still fit.
+	remaining := b.options.ResponseBytes - b.pageSize(envelope) - 128
+	if remaining < 512 {
+		return 512
+	}
+	return remaining
 }
 
 func (b *Browser) enforcePageBudget(page BrowsePage) BrowsePage {
@@ -1291,9 +1302,18 @@ func (b *Browser) enforcePageBudget(page BrowsePage) BrowsePage {
 		index := len(page.Entries) - 1
 		entry := page.Entries[index]
 		if len(entry.Tools) > 0 {
-			entry.Tools = entry.Tools[:len(entry.Tools)-1]
-			page.Diagnostics.OmittedTools++
-			entry.Truncated = true
+			lastTool := len(entry.Tools) - 1
+			shrunk := boundBrowseTool(entry.Tools[lastTool])
+			if shrunk != entry.Tools[lastTool] {
+				entry.Tools = append([]ToolActivity(nil), entry.Tools...)
+				entry.Tools[lastTool] = shrunk
+				page.Diagnostics.OmittedPayloads++
+				entry.Truncated = true
+			} else {
+				entry.Tools = entry.Tools[:lastTool]
+				page.Diagnostics.OmittedTools++
+				entry.Truncated = true
+			}
 		} else if len(entry.Text) > 0 {
 			entry.Text, _ = clampText(entry.Text, len(entry.Text)/2)
 			page.Diagnostics.OmittedPayloads++
@@ -1334,9 +1354,7 @@ func (b *Browser) fitProjected(base BrowsePage, entries []projectedEntry, next f
 		}
 	}
 	last := entries[len(entries)-1]
-	last.Entry = boundBrowseEntry(last.Entry, b.options.ResponseBytes)
 	page := base
-	page.Entries = []Entry{last.Entry}
 	if next != nil {
 		cursor, err := next(last.Offset)
 		if err == nil {
@@ -1344,35 +1362,38 @@ func (b *Browser) fitProjected(base BrowsePage, entries []projectedEntry, next f
 			page.HasMore = true
 		}
 	}
+	last.Entry = boundBrowseEntry(last.Entry, b.singleEntryBudget(page))
 	return []projectedEntry{last}, len(entries) - 1
 }
 
 func boundBrowseEntry(entry Entry, budget int) Entry {
-	entry.Truncated = true
-	for index := len(entry.Tools) - 1; index >= 0; index-- {
-		candidate := entry
-		candidate.Tools = append([]ToolActivity(nil), entry.Tools...)
-		candidate.Tools[index] = boundBrowseTool(candidate.Tools[index])
-		if data, _ := json.Marshal(candidate); len(data) <= budget {
-			return candidate
-		}
+	if budget < 1 {
+		budget = 1
 	}
-	for len(entry.Tools) > 0 {
-		candidate := entry
-		candidate.Tools = entry.Tools[:len(entry.Tools)-1]
-		if data, _ := json.Marshal(candidate); len(data) <= budget {
-			return candidate
+	entry.Truncated = true
+	if len(entry.Tools) > 0 {
+		entry.Tools = append([]ToolActivity(nil), entry.Tools...)
+		for index := len(entry.Tools) - 1; index >= 0; index-- {
+			entry.Tools[index] = boundBrowseTool(entry.Tools[index])
+			if data, _ := json.Marshal(entry); len(data) <= budget {
+				return entry
+			}
 		}
-		entry.Tools = candidate.Tools
+		for len(entry.Tools) > 0 {
+			entry.Tools = entry.Tools[:len(entry.Tools)-1]
+			if data, _ := json.Marshal(entry); len(data) <= budget {
+				return entry
+			}
+		}
 	}
 	if len(entry.Text) > 4096 {
-		entry.Text = entry.Text[:4096]
+		entry.Text, _ = clampText(entry.Text, 4096)
 	}
 	for len(entry.Text) > 0 {
 		if data, _ := json.Marshal(entry); len(data) <= budget {
 			return entry
 		}
-		entry.Text = entry.Text[:len(entry.Text)/2]
+		entry.Text, _ = clampText(entry.Text, len(entry.Text)/2)
 	}
 	return entry
 }
@@ -2684,7 +2705,7 @@ func (b *Browser) nativePage(scope BrowseScope, entries []Entry, hasMore bool, c
 			break
 		}
 		if from == len(projected)-1 {
-			selected, omitted = []projectedEntry{{Offset: candidate[0].Offset, Entry: boundBrowseEntry(candidate[0].Entry, b.options.ResponseBytes)}}, from
+			selected, omitted = []projectedEntry{{Offset: candidate[0].Offset, Entry: boundBrowseEntry(candidate[0].Entry, b.singleEntryBudget(page))}}, from
 		}
 	}
 	toolsOmitted, payloadsOmitted := browseOmissions(projected, selected)

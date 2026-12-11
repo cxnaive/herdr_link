@@ -834,7 +834,7 @@ func newToolActivity(id, name string, input any) ToolActivity {
 		name = "Tool"
 	}
 	inputText := sanitizeText(textValue(input))
-	inputText, truncated := clampText(inputText, maxEntryBytes/2)
+	inputText, truncated := clampText(inputText, maxToolInputBytes)
 	tool := ToolActivity{
 		ID: strings.TrimSpace(id), Name: strings.TrimSpace(name), Input: inputText, Truncated: truncated,
 		associationID: strings.TrimSpace(id),
