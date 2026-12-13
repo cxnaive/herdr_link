@@ -45,3 +45,25 @@ func TestComputerActivityCountsIgnoreSearchAndRemainVisibleWhenCollapsed(t *test
 		t.Fatal("offline computer shows stale running count")
 	}
 }
+
+func TestProjectHeaderHighlightsRunningAgentsEvenWhenCollapsed(t *testing.T) {
+	app := newApplication(true)
+	defer app.cancel()
+	app.loadDemo()
+	m := app.machines[0]
+	groups := machineGroups(m)
+	if len(groups) == 0 || groups[0].activity.Running != 1 || groups[0].activity.Waiting != 1 {
+		t.Fatalf("unexpected project activity: %+v", groups)
+	}
+	app.collapsed[groups[0].key] = true
+	tt := ui.NewTester(app.view, 1180, 760)
+	if !tt.HasText("运行中 1") {
+		t.Fatal("missing running count while project is collapsed")
+	}
+	// Verify project running badge disappears when no agents are running.
+	m.agents[0].Status = "idle"
+	tt.Frame()
+	if got := machineGroups(m)[0].activity.Running; got != 0 {
+		t.Fatalf("expected 0 running agents in project, got %d", got)
+	}
+}

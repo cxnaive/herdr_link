@@ -137,6 +137,23 @@ class AgentGroupsUiTest {
         assertTrue(summary().contains("运行中 1"))
     }
 
+    @Test fun workspaceHeaderHighlightsRunningAgentsAndBoldsNonZeroCounts() = Fixture().use { f ->
+        f.inventory["a"]!!.put(agent("runner-2", "shared", order = 2))
+            .put(agent("waiting", "shared", order = 3).put("status", "blocked"))
+        f.message("a", JSONObject().put("type", "agents")); f.layout()
+        val wsDesc = f.header(workspace("a")).contentDescription.toString()
+        assertTrue(wsDesc.contains("运行中 2"))
+        assertTrue(wsDesc.contains("待处理 1"))
+        f.toggle(workspace("a"))
+        assertTrue(f.header(workspace("a")).contentDescription.toString().contains("运行中 2"))
+        val styled = AgentGroupHeader.styleActivitySummary("已连接 · 运行中 2 · 待处理 1") as android.text.Spanned
+        val boldSpans = styled.getSpans(0, styled.length, android.text.style.StyleSpan::class.java)
+            .filter { it.style == android.graphics.Typeface.BOLD }
+        assertEquals(2, boldSpans.size)
+        val idleStyled = AgentGroupHeader.styleActivitySummary("已连接 · 运行中 0") as android.text.Spanned
+        assertTrue(idleStyled.getSpans(0, idleStyled.length, android.text.style.StyleSpan::class.java).isEmpty())
+    }
+
     @Test fun computersAndWorkspacesCollapseIndependentlyAndRestoreAfterRecreation() = Fixture().use { f ->
         assertEquals(2, f.tabs())
         f.toggle(workspace("a")); assertEquals(1, f.tabs())

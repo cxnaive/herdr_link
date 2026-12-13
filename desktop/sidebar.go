@@ -14,6 +14,7 @@ type agentGroup struct {
 	key, title, cwd string
 	order           int
 	agents          []relay.Agent
+	activity        relay.AgentActivity
 	workspace       relay.Workspace
 }
 
@@ -74,6 +75,7 @@ func machineGroups(m *machine) []agentGroup {
 			}
 			return strings.Compare(x.TabID, y.TabID)
 		})
+		groups[i].activity = relay.CountAgentActivity(groups[i].agents)
 	}
 	slices.SortStableFunc(groups, func(x, y agentGroup) int {
 		if x.order < y.order {
@@ -94,21 +96,72 @@ func (a *application) toggleGroup(key string) {
 		}
 	}
 }
-func disclosure(c *ui.Context, label string, collapsed bool, count int, icon *ui.SVG) bool {
+func activityPill(c *ui.Context, label string, count int, color ui.Color) {
+	t := c.Theme()
+	ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(1, 7).Radius(99).
+		Background(t.Surface.Mix(color, 0.14)).BorderWidth(1).BorderColor(t.Surface.Mix(color, 0.34)).
+		Label(label + " " + fmtCount(count)).Shrink(0).Children(func() {
+		ui.Icon(c, iconDot).Size(6, 6).TextColor(color)
+		ui.RichText(c,
+			ui.Span{Text: label + " ", Weight: 600, Color: color},
+			ui.Span{Text: fmtCount(count), Weight: 700, Size: 11.5, Color: color},
+		).FontSize(10.5)
+	})
+}
+func activitySummaryView(c *ui.Context, activity relay.AgentActivity, online, ready bool) {
+	t := c.Theme()
+	if !online || !ready {
+		text := activity.Summary(online, ready)
+		if activity.Terminals > 0 {
+			text += " · " + fmtCount(activity.Terminals) + " 个终端"
+		}
+		ui.Text(c, text).FontSize(11).TextColor(t.TextMuted).Padding(0, 6, 2, 22)
+		return
+	}
+	spans := make([]ui.Span, 0, 8)
+	if activity.Running > 0 {
+		spans = append(spans,
+			ui.Span{Text: "运行中 ", Weight: 600, Color: t.Accent},
+			ui.Span{Text: fmtCount(activity.Running), Weight: 700, Size: 12, Color: t.Accent, Background: t.Surface.Mix(t.Accent, 0.14), Radius: 4, PaddingX: 4, PaddingY: 1},
+		)
+	} else {
+		spans = append(spans, ui.Span{Text: "运行中 0"})
+	}
+	if activity.Waiting > 0 {
+		spans = append(spans,
+			ui.Span{Text: " · "},
+			ui.Span{Text: "待处理 ", Weight: 600, Color: t.Warning},
+			ui.Span{Text: fmtCount(activity.Waiting), Weight: 700, Size: 12, Color: t.Warning, Background: t.Surface.Mix(t.Warning, 0.14), Radius: 4, PaddingX: 4, PaddingY: 1},
+		)
+	}
+	if activity.Unknown > 0 {
+		spans = append(spans, ui.Span{Text: " · 待确认 " + fmtCount(activity.Unknown)})
+	}
+	if activity.Terminals > 0 {
+		spans = append(spans, ui.Span{Text: " · " + fmtCount(activity.Terminals) + " 个终端"})
+	}
+	ui.RichText(c, spans...).FontSize(11).TextColor(t.TextMuted).Padding(0, 6, 2, 22)
+}
+func disclosure(c *ui.Context, label string, collapsed bool, count int, icon *ui.SVG, activeColor ui.Color) bool {
+	t := c.Theme()
 	chev := iconChevronDown
 	if collapsed {
 		chev = iconChevronRight
 	}
+	iconColor := t.TextMuted
+	if activeColor != (ui.Color{}) {
+		iconColor = activeColor
+	}
 	b := ui.Button(c, "").Label(label).FillWidth().BorderWidth(0).Background(ui.Transparent).Radius(7).Padding(5, 6).Justify(ui.Start)
 	b.Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, chev).Size(12, 12).TextColor(c.Theme().TextMuted)
+			ui.Icon(c, chev).Size(12, 12).TextColor(t.TextMuted)
 			if icon != nil {
-				ui.Icon(c, icon).Size(13, 13).TextColor(c.Theme().TextMuted)
+				ui.Icon(c, icon).Size(13, 13).TextColor(iconColor)
 			}
-			ui.Text(c, label).Bold().FontSize(12).TextColor(c.Theme().Text).Grow(1)
+			ui.Text(c, label).Bold().FontSize(12).TextColor(t.Text).Grow(1)
 			if count >= 0 {
-				ui.Text(c, fmtCount(count)).FontSize(11).TextColor(c.Theme().TextMuted)
+				ui.Text(c, fmtCount(count)).FontSize(11).TextColor(t.TextMuted)
 			}
 		})
 	})
@@ -148,10 +201,11 @@ func (a *application) sidebarView(c *ui.Context) {
 				mc := c.Key("machine:" + m.config.ID)
 				key := groupKey("computer", m.config.ID)
 				collapsed := a.collapsed[key] && query == ""
+				onlineReady := (m.session != nil || a.demo) && (m.inventoryReady || a.demo)
 				ui.Column(mc).Gap(2).Children(func() {
 					ui.Row(mc).AlignItems(ui.Center).Gap(2).Children(func() {
 						ui.Column(mc).Grow(1).MinWidth(0).Children(func() {
-							if disclosure(mc, m.config.Name, collapsed, activity.Agents, iconLaptop) && query == "" {
+							if disclosure(mc, m.config.Name, collapsed, activity.Agents, iconLaptop, ui.Color{}) && query == "" {
 								a.toggleGroup(key)
 								collapsed = a.collapsed[key]
 							}
@@ -173,17 +227,23 @@ func (a *application) sidebarView(c *ui.Context) {
 							ui.Text(mc, m.status).FontSize(11).TextColor(t.TextMuted).Grow(1)
 						})
 					}
-					summary := activity.Summary(m.session != nil || a.demo, m.inventoryReady || a.demo)
-					if activity.Terminals > 0 {
-						summary += " · " + fmtCount(activity.Terminals) + " 个终端"
-					}
-					ui.Text(mc, summary).FontSize(11).TextColor(t.TextMuted).Padding(0, 6, 2, 22)
+					activitySummaryView(mc, activity, m.session != nil || a.demo, m.inventoryReady || a.demo)
 					if collapsed {
 						return
 					}
 					for _, g := range visible {
 						gc := mc.Key(g.key)
 						closed := a.collapsed[g.key] && query == ""
+						projRunning, projWaiting := 0, 0
+						if onlineReady {
+							projRunning, projWaiting = g.activity.Running, g.activity.Waiting
+						}
+						var folderColor ui.Color
+						if projRunning > 0 {
+							folderColor = t.Accent
+						} else if projWaiting > 0 {
+							folderColor = t.Warning
+						}
 						ui.Column(gc).Padding(2, 0, 0, 10).Gap(2).ContextMenu(func(menu *ui.Menu) {
 							if g.workspace.ID != "" {
 								a.projectMenu(menu, m, g.workspace)
@@ -191,7 +251,7 @@ func (a *application) sidebarView(c *ui.Context) {
 						}).Children(func() {
 							ui.Row(gc).AlignItems(ui.Center).Gap(2).Children(func() {
 								ui.Column(gc).Grow(1).MinWidth(0).Children(func() {
-									if disclosure(gc, g.title, closed, -1, iconFolder) && query == "" {
+									if disclosure(gc, g.title, closed, -1, iconFolder, folderColor) && query == "" {
 										a.toggleGroup(g.key)
 										closed = a.collapsed[g.key]
 									}
@@ -211,6 +271,16 @@ func (a *application) sidebarView(c *ui.Context) {
 									}).Label("项目操作 " + g.title)
 								}
 							})
+							if projRunning > 0 || projWaiting > 0 {
+								ui.Row(gc).Padding(0, 6, 3, 24).Gap(6).AlignItems(ui.Center).Children(func() {
+									if projRunning > 0 {
+										activityPill(gc, "运行中", projRunning, t.Accent)
+									}
+									if projWaiting > 0 {
+										activityPill(gc, "待处理", projWaiting, t.Warning)
+									}
+								})
+							}
 							if closed {
 								return
 							}
@@ -232,7 +302,15 @@ func (a *application) sidebarView(c *ui.Context) {
 											if selected {
 												title.Bold()
 											}
-											ui.Text(ac, agent.Provider()+" · "+statusLabel(agent.Status)).FontSize(11).TextColor(t.TextMuted)
+											statusText := statusLabel(agent.Status)
+											if agent.Status == "working" || agent.Status == "blocked" {
+												ui.RichText(ac,
+													ui.Span{Text: agent.Provider() + " · "},
+													ui.Span{Text: statusText, Weight: 600, Color: statusColor(t, agent.Status)},
+												).FontSize(11).TextColor(t.TextMuted)
+											} else {
+												ui.Text(ac, agent.Provider()+" · "+statusText).FontSize(11).TextColor(t.TextMuted)
+											}
 										})
 									})
 								})

@@ -316,7 +316,23 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val workspaceHeader = row()
         val count = if (search.isBlank()) "${members.size} 个 Agent" else "匹配 ${members.size}/${group.agents.size} 个 Agent"
         val server = if (group.server == "primary") "" else " · ${group.server}"
-        workspaceHeader.addView(AgentGroupHeader(context, key, group.title, count + server, expanded, false, group.path) { toggleListGroup(rows, it) }, weight())
+        val inventoryStatus = configs[group.relay]?.optJSONObject("inventory")
+        val onlineReady = group.relay in online && inventoryStatus?.optString("state") == "ready" && !inventoryStatus.optBoolean("stale")
+        val wsActivity = AgentListPresentation.activity(group.agents)
+        workspaceHeader.addView(
+            AgentGroupHeader(
+                context,
+                key,
+                group.title,
+                count + server,
+                expanded,
+                false,
+                group.path,
+                runningCount = if (onlineReady) wsActivity.running else 0,
+                waitingCount = if (onlineReady) wsActivity.waiting else 0,
+            ) { toggleListGroup(rows, it) },
+            weight(),
+        )
         workspaceHeader.addView(AgentStyle.button(context, "＋ 终端", subtle = true) { createTerminalInWorkspace(group.relay, group.id, group.server) }.apply {
             contentDescription = "在 ${group.title} 新建终端"
             isEnabled = group.server == "primary" && !group.id.startsWith("cwd:") && managementReady(group.relay) && capability(group.relay, "terminal_create_v1")
