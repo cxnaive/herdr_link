@@ -276,7 +276,7 @@ func attachHermesToolRows(entries []Entry, rows []hermesToolRow) bool {
 			corrupt = true
 			continue
 		}
-		output, truncated := clampText(sanitizeText(outputText), maxEntryBytes)
+		output, truncated := clampText(sanitizeText(outputText), maxToolOutputBytes)
 		for entryIndex := range entries {
 			for toolIndex := range entries[entryIndex].Tools {
 				tool := &entries[entryIndex].Tools[toolIndex]
@@ -286,7 +286,7 @@ func attachHermesToolRows(entries []Entry, rows []hermesToolRow) bool {
 				tool.State = "completed"
 				if tool.Output != "" && tool.Output != output {
 					tool.Output += "\n" + output
-					tool.Output, tool.Truncated = clampText(tool.Output, maxEntryBytes)
+					tool.Output, tool.Truncated = clampText(tool.Output, maxToolOutputBytes)
 				} else if tool.Output == "" {
 					tool.Output = output
 					tool.Truncated = truncated

@@ -80,37 +80,71 @@ func (a *application) interactionView(c *ui.Context, m *machine, chat *conversat
 		})
 		ui.Scroll(c).MaxHeight(175).Gap(7).Children(func() {
 			ui.Text(c, q.Question).Selectable()
-			for _, o := range q.Options {
-				oc := c.Key(fmt.Sprint(o.Index))
-				was := f.selected[o.Index]
-				chosen := was
-				ui.Checkbox(oc, &chosen, o.Label).Disabled(!enabled)
-				if chosen != was {
-					if chosen && q.Kind == "single_select" {
-						clear(f.selected)
-						f.other = false
-					}
-					f.selected[o.Index] = chosen
-				}
-				if o.Description != "" {
-					ui.Text(oc, o.Description).FontSize(12).TextColor(c.Theme().TextMuted)
-				}
-				for _, s := range o.Summary {
-					ui.Text(oc, s.Question+"："+s.Answer).FontSize(12).Selectable()
-				}
-			}
-			if o := q.Other; o != nil && !o.Hidden {
-				label := o.Label
-				if label == "" {
-					label = "自定义答案"
-				}
-				was := f.other
-				ui.Checkbox(c, &f.other, label).Disabled(!enabled)
-				if !was && f.other && q.Kind == "single_select" {
-					clear(f.selected)
-				}
+			if q.Kind == "single_select" {
+				picked := -1
 				if f.other {
-					ui.TextInput(c, &f.text).Label("自定义答案").Placeholder(o.Placeholder).Disabled(!enabled)
+					picked = -2
+				} else {
+					for _, o := range q.Options {
+						if f.selected[o.Index] {
+							picked = o.Index
+							break
+						}
+					}
+				}
+				prev := picked
+				for _, o := range q.Options {
+					oc := c.Key(fmt.Sprint(o.Index))
+					ui.Radio(oc, &picked, o.Index, o.Label).Disabled(!enabled)
+					if o.Description != "" {
+						ui.Text(oc, o.Description).FontSize(12).TextColor(c.Theme().TextMuted)
+					}
+					for _, s := range o.Summary {
+						ui.Text(oc, s.Question+"："+s.Answer).FontSize(12).Selectable()
+					}
+				}
+				if o := q.Other; o != nil && !o.Hidden {
+					label := o.Label
+					if label == "" {
+						label = "自定义答案"
+					}
+					ui.Radio(c, &picked, -2, label).Disabled(!enabled)
+					if picked == -2 {
+						ui.TextInput(c, &f.text).Label("自定义答案").Placeholder(o.Placeholder).Disabled(!enabled)
+					}
+				}
+				if picked != prev {
+					clear(f.selected)
+					f.other = picked == -2
+					if picked >= 0 {
+						f.selected[picked] = true
+					}
+				}
+			} else {
+				for _, o := range q.Options {
+					oc := c.Key(fmt.Sprint(o.Index))
+					was := f.selected[o.Index]
+					chosen := was
+					ui.Checkbox(oc, &chosen, o.Label).Disabled(!enabled)
+					if chosen != was {
+						f.selected[o.Index] = chosen
+					}
+					if o.Description != "" {
+						ui.Text(oc, o.Description).FontSize(12).TextColor(c.Theme().TextMuted)
+					}
+					for _, s := range o.Summary {
+						ui.Text(oc, s.Question+"："+s.Answer).FontSize(12).Selectable()
+					}
+				}
+				if o := q.Other; o != nil && !o.Hidden {
+					label := o.Label
+					if label == "" {
+						label = "自定义答案"
+					}
+					ui.Checkbox(c, &f.other, label).Disabled(!enabled)
+					if f.other {
+						ui.TextInput(c, &f.text).Label("自定义答案").Placeholder(o.Placeholder).Disabled(!enabled)
+					}
 				}
 			}
 		})

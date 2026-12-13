@@ -12,9 +12,17 @@ typealias ManagementReply = (JSONObject?, String?) -> Unit
 /** Management never types slash commands into a busy terminal. */
 object AgentManagementDialogs {
     private val ink get() = AgentStyle.ink
-    private fun body(context: Context) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; val p = (20 * resources.displayMetrics.density).toInt(); setPadding(p, p / 2, p, p / 2) }
-    private fun text(context: Context, value: String) = TextView(context).apply { text = value; textSize = 14f; setTextColor(ink); setPadding(0, 10, 0, 10) }
-    private fun input(context: Context, hint: String, value: String = "") = EditText(context).apply { this.hint = hint; setText(value); setTextColor(ink); setSingleLine() }
+    private fun body(context: Context) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; val p = AgentStyle.dp(context, 20); setPadding(p, AgentStyle.dp(context, 12), p, AgentStyle.dp(context, 8)) }
+    private fun text(context: Context, value: String, muted: Boolean = false) = TextView(context).apply {
+        text = value; textSize = if (muted) 12.5f else 14f; setTextColor(if (muted) AgentStyle.muted else ink)
+        setPadding(0, AgentStyle.dp(context, 5), 0, AgentStyle.dp(context, 5))
+    }
+    private fun input(context: Context, hint: String, value: String = "") = EditText(context).apply {
+        this.hint = hint; setText(value); setTextColor(ink); setHintTextColor(AgentStyle.muted); textSize = 14.5f
+        background = AgentStyle.shape(context, AgentStyle.background, 10, AgentStyle.border)
+        setPadding(AgentStyle.dp(context, 12), AgentStyle.dp(context, 10), AgentStyle.dp(context, 12), AgentStyle.dp(context, 10))
+        minimumHeight = AgentStyle.dp(context, 44); setSingleLine()
+    }
     private fun choices(context: Context, spinner: Spinner, values: List<String>) { spinner.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, values) }
     fun rename(context: Context, currentName: String, submit: (JSONObject, ManagementReply) -> Unit): AlertDialog {
         val body = body(context); val name = input(context, "Agent / Tab 名称", currentName)
@@ -65,7 +73,8 @@ object AgentManagementDialogs {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) return@setOnClickListener
             val payload = try { AgentManagement.launchPayload(workspace, options.getOrNull(profile.selectedItemPosition)?.optString("id").orEmpty(), name.text.toString().trim(), prompt.text.toString(), arguments.text.toString(), launchArgsSupported) }
-                catch (e: IllegalArgumentException) { status.text = e.message; return@setOnClickListener }
+                catch (e: IllegalArgumentException) { status.setTextColor(AgentStyle.error); status.text = e.message; return@setOnClickListener }
+            status.setTextColor(AgentStyle.muted)
             name.isEnabled = false; arguments.isEnabled = false; prompt.isEnabled = false; profile.isEnabled = false; dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "关闭"
             val create = dialog.getButton(AlertDialog.BUTTON_POSITIVE); create.isEnabled = false; status.text = "正在创建 Agent，请勿重复提交…"
             submit(payload) { data, error -> if (!dialog.isShowing) return@submit
@@ -84,7 +93,8 @@ object AgentManagementDialogs {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) return@setOnClickListener
             val payload = try { AgentManagement.terminalCreatePayload(workspace, label.text.toString()) }
-                catch (e: IllegalArgumentException) { status.text = e.message; return@setOnClickListener }
+                catch (e: IllegalArgumentException) { status.setTextColor(AgentStyle.error); status.text = e.message; return@setOnClickListener }
+            status.setTextColor(AgentStyle.muted)
             label.isEnabled = false; dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text = "关闭"
             val create = dialog.getButton(AlertDialog.BUTTON_POSITIVE); create.isEnabled = false; status.text = "正在创建终端，请勿重复提交…"
             submit(payload) { data, error -> if (!dialog.isShowing) return@submit
@@ -140,9 +150,11 @@ object AgentManagementDialogs {
                 write(payload) { data, error -> if (!dialog.isShowing) return@write
                     loading = false; progress.visibility = View.GONE; dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
                     if (error == null && data?.optString("model") == payload.getString("model") && data.optString("effort") == payload.getString("effort")) {
-                        current.text = "当前：${data.optString("model")} · ${data.optString("effort")}"; status.text = "已确认，下一轮生效。"; settings = data
-                    } else status.text = error ?: "未取得一致的设置回执，请刷新核对。"
-                    // Require an explicit refresh before any subsequent write, especially after timeout.
+                        current.text = "当前：${data.optString("model")} · ${data.optString("effort")}"; status.setTextColor(AgentStyle.accent); status.text = "已确认，下一轮生效。"; settings = data
+                        mustRefresh = false; model.isEnabled = writable; effort.isEnabled = writable; dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = writable
+                    } else {
+                        status.setTextColor(AgentStyle.error); status.text = error ?: "未取得一致的设置回执，请刷新核对。"
+                    }
                 }
             }; load()
         }; dialog.show(); return dialog

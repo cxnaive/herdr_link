@@ -23,7 +23,7 @@ import (
 const (
 	maxTreeEntries = 4000
 	maxTextBytes   = 1024 * 1024
-	maxImageBytes  = 5 * 1024 * 1024
+	maxImageBytes  = 12 * 1024 * 1024
 	maxDiffBytes   = 1024 * 1024
 	maxGitBytes    = 8 * 1024 * 1024
 	gitTimeout     = 8 * time.Second

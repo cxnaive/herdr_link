@@ -166,7 +166,11 @@ class MainActivity : ComponentActivity() {
         root.addView(header)
         content = FrameLayout(this)
         val expanded = resources.configuration.screenWidthDp >= 600
-        nav = LinearLayout(this).apply { orientation = if (expanded) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(dp(8), dp(6), dp(8), dp(6)); setBackgroundColor(surface) }
+        nav = LinearLayout(this).apply {
+            orientation = if (expanded) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = AgentStyle.shape(this@MainActivity, surface, 0, AgentStyle.border)
+        }
         if (expanded) {
             root.addView(LinearLayout(this).apply { addView(nav, LinearLayout.LayoutParams(dp(88), -1)); addView(content, LinearLayout.LayoutParams(0, -1, 1f)) }, LinearLayout.LayoutParams(-1, 0, 1f))
         } else { root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f)); root.addView(nav) }
@@ -175,7 +179,7 @@ class MainActivity : ComponentActivity() {
             { attachmentPicker.launch(arrayOf("*/*")) }, { detail -> agentDetailVisible = detail; updateChrome() }, { monitorDialog() }, documentDownloads, { it in unrestrictedFiles })
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime()); updateChrome()
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
         }
@@ -314,7 +318,7 @@ class MainActivity : ComponentActivity() {
         if (!PocketAppearance.save(this, choice)) { toast("主题保存失败，请重试"); return }
         PocketAppearance.applyWindow(this)
         root.setBackgroundColor(background)
-        nav.setBackgroundColor(surface)
+        nav.background = AgentStyle.shape(this, surface, 0, AgentStyle.border)
         heading.setTextColor(ink); subtitle.setTextColor(muted); stateDot.setTextColor(muted)
         renderNavigation()
         content.removeAllViews(); renderDevices()
@@ -349,12 +353,16 @@ class MainActivity : ComponentActivity() {
             card.addView(nameRow)
             card.addView(label(when (statuses[id]) { "connected" -> "已连接 · 端到端加密"; "connecting" -> "正在连接…"; else -> "未连接 · 可重新连接或重新配对" }, 12, if (statuses[id] == "connected") accent else muted).space(0, 5, 0, 12))
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(AgentStyle.button(this, "查看 Agents", subtle = true) { relayId = id; selectedAgent = null; tab = "agents"; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
-            row.addView(AgentStyle.button(this, "重连", subtle = true) { engine.call("reconnect") }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
-            row.addView(AgentStyle.button(this, "移除", subtle = true) {
+            fun cardAction(text: String, action: () -> Unit) = AgentStyle.button(this, text, subtle = true, action = action).apply {
+                isSingleLine = true; setPadding(dp(6), dp(6), dp(6), dp(6))
+            }
+            row.addView(cardAction("查看 Agents") { relayId = id; selectedAgent = null; tab = "agents"; render() }, LinearLayout.LayoutParams(0, -2, 1.65f).apply { marginEnd = dp(2) })
+            row.addView(cardAction("管理") { nativeAgents.manageRelay(id) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(2); marginStart = dp(2) })
+            row.addView(cardAction("重连") { engine.call("reconnect") }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(2); marginStart = dp(2) })
+            row.addView(cardAction("移除") {
                 AlertDialog.Builder(this).setTitle("从本机移除设备？").setMessage("这会清除本机的连接凭据。电脑端的设备授权可在 Agent 工作台的设置中撤销。")
                     .setPositiveButton("移除") { _, _ -> engine.call("remove", id) }.setNegativeButton("取消", null).show()
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2) })
             card.addView(row)
             if (capabilities[id]?.contains("filesystem_read_opt_in_v1") == true) card.addView(button(if (id in unrestrictedFiles) "工作区外文件访问：已开启 ⚠" else "工作区外文件访问：关闭") { fileAccessDialog(id) })
             body.addView(card.space(0, 0, 0, 12))
@@ -810,7 +818,7 @@ class MainActivity : ComponentActivity() {
         content.addView(ScrollView(this).apply { isFillViewport = true; addView(body) }, FrameLayout.LayoutParams(AgentStyle.contentWidth(this, 680), -1, Gravity.CENTER_HORIZONTAL))
         return body
     }
-    private fun card() = column().apply { setPadding(dp(17), dp(17), dp(17), dp(17)); background = rounded(surface) }
+    private fun card() = column().apply { setPadding(dp(16), dp(16), dp(16), dp(16)); background = AgentStyle.card(this@MainActivity, 14) }
     private fun rounded(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
     private fun button(title: String, primary: Boolean = false, action: () -> Unit) = AgentStyle.button(this, title, primary, action = action)
     private fun <T : View> T.space(left: Int, top: Int, right: Int, bottom: Int): T = apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(left), dp(top), dp(right), dp(bottom)) } }

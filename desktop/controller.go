@@ -392,7 +392,7 @@ func (a *application) send() {
 	if m == nil || c == nil || a.store == nil || !a.agentWriteAllowed(m, c.agent, "submit_prompt") || c.agent.Status == "blocked" || c.uploading {
 		return
 	}
-	text := strings.TrimSpace(c.draft)
+	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(c.draft, "\r\n", "\n"), "\r", "\n"))
 	if text == "" && len(c.attachments) == 0 {
 		return
 	}
@@ -434,14 +434,12 @@ func (a *application) send() {
 			c.draft = ""
 			c.message = ""
 			if err = a.store.saveAttachments(key, nil); err != nil {
-				c.uncertain = true
-				c.message = err.Error()
-				return
+				c.message = "消息已发送，但清理本地附件缓存失败：" + err.Error()
+			} else {
+				c.attachments = nil
 			}
-			c.attachments = nil
 			if err = a.store.saveDraft(key, "", false); err != nil {
-				c.uncertain = true
-				c.message = err.Error()
+				c.message = "消息已发送，但清理本地草稿失败：" + err.Error()
 			}
 			a.loadHistory(false)
 		})

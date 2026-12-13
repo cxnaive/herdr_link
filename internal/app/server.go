@@ -440,7 +440,21 @@ func isActiveDesktopTerminalStreamOp(inbound protocol.Inbound) bool {
 }
 
 func usesLiveTerminalTarget(inbound protocol.Inbound) bool {
-	return isActiveDesktopTerminalStreamOp(inbound) || inbound.Type == "agent_rename"
+	if isActiveDesktopTerminalStreamOp(inbound) {
+		return true
+	}
+	switch inbound.Type {
+	case "agent_rename",
+		"read_pane", "watch_pane", "pane_applied", "push_viewed_pane",
+		"get_agent_run_state", protocol.SessionBindingDiagnosticsAction,
+		"list_slash_commands",
+		"workspace_list", "workspace_tree", "workspace_file",
+		"workspace_file_read", "workspace_file_download",
+		"workspace_git_status", "workspace_git_diff":
+		return true
+	default:
+		return false
+	}
 }
 
 // validateTerminalStreamTarget validates that an already-attached native

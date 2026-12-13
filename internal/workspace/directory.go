@@ -158,7 +158,7 @@ func ListDirectory(ctx context.Context, workspace, path, cursor string, limit in
 		}
 	}
 	after, err := target.root.root.Lstat(openPath)
-	if ctx.Err() != nil || err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+	if ctx.Err() != nil || err != nil || !os.SameFile(before, after) {
 		return DirectoryPage{}, publicError("Directory changed while reading; refresh this directory")
 	}
 	sort.Slice(*next, func(i, j int) bool { return directoryLess((*next)[i], (*next)[j]) })

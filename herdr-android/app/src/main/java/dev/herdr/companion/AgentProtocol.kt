@@ -96,7 +96,7 @@ class ConversationState {
         val remove = batch.optJSONArray("remove") ?: JSONArray(); for (i in 0 until remove.length()) entries.remove(remove.getString(i))
         val rows = batch.optJSONArray("entries") ?: JSONArray(); for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { entries[it.getString("id")] = it }
         sequence = newSequence
-        return entries.size <= 2000
+        return entries.size <= 8000
     }
 }
 

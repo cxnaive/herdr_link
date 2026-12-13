@@ -83,6 +83,10 @@ internal class SyncedVerticalScrollView(context: Context) : ScrollView(context) 
  * viewing never recreates the host Activity or drops active Relay streams.
  */
 internal class RotatableViewport(context: Context) : FrameLayout(context) {
+    init {
+        clipChildren = false
+    }
+
     var rotated: Boolean = false
         set(value) {
             if (field == value) return
@@ -98,10 +102,12 @@ internal class RotatableViewport(context: Context) : FrameLayout(context) {
         }
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
+        val contentW = (w - paddingLeft - paddingRight).coerceAtLeast(0)
+        val contentH = (h - paddingTop - paddingBottom).coerceAtLeast(0)
         val child = getChildAt(0)
         child.measure(
-            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(contentH, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(contentW, MeasureSpec.EXACTLY),
         )
         setMeasuredDimension(w, h)
     }
@@ -109,19 +115,31 @@ internal class RotatableViewport(context: Context) : FrameLayout(context) {
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         if (!rotated || childCount == 0) {
             for (i in 0 until childCount) {
-                getChildAt(i).apply { rotation = 0f; pivotX = width / 2f; pivotY = height / 2f }
+                getChildAt(i).apply {
+                    rotation = 0f
+                    translationX = 0f
+                    translationY = 0f
+                    pivotX = width / 2f
+                    pivotY = height / 2f
+                }
             }
             super.onLayout(changed, left, top, right, bottom)
             return
         }
         val w = right - left
         val h = bottom - top
+        val contentW = (w - paddingLeft - paddingRight).coerceAtLeast(0)
+        val contentH = (h - paddingTop - paddingBottom).coerceAtLeast(0)
         val child = getChildAt(0)
-        val childLeft = (w - h) / 2
-        val childTop = (h - w) / 2
-        child.layout(childLeft, childTop, childLeft + h, childTop + w)
-        child.pivotX = h / 2f
-        child.pivotY = w / 2f
+        val centerX = paddingLeft + contentW / 2f
+        val centerY = paddingTop + contentH / 2f
+        val childLeft = (centerX - contentH / 2f).roundToInt()
+        val childTop = (centerY - contentW / 2f).roundToInt()
+        child.layout(childLeft, childTop, childLeft + contentH, childTop + contentW)
+        child.pivotX = contentH / 2f
+        child.pivotY = contentW / 2f
+        child.translationX = centerX - (childLeft + contentH / 2f)
+        child.translationY = centerY - (childTop + contentW / 2f)
         child.rotation = 90f
     }
 }
@@ -695,7 +713,9 @@ internal class FullscreenTableDialog(
     var landscape: Boolean = false
         private set
 
-    private val viewport = RotatableViewport(context)
+    private val viewport = RotatableViewport(context).apply {
+        setBackgroundColor(AgentStyle.background)
+    }
     private val shell = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(AgentStyle.background)
@@ -767,14 +787,26 @@ internal class FullscreenTableDialog(
             WindowCompat.setDecorFitsSystemWindows(it, false)
             it.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            @Suppress("DEPRECATION")
+            it.statusBarColor = Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            it.navigationBarColor = Color.TRANSPARENT
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                it.attributes = it.attributes.apply {
+                    layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
             WindowCompat.getInsetsController(it, it.decorView).apply {
                 isAppearanceLightStatusBars = !PocketAppearance.current.dark
                 isAppearanceLightNavigationBars = !PocketAppearance.current.dark
             }
         }
-        val initialW = (if (landscape) context.resources.displayMetrics.heightPixels else context.resources.displayMetrics.widthPixels)
-            .coerceAtLeast(AgentStyle.dp(context, 280))
-        renderBody(initialW)
+        ViewCompat.requestApplyInsets(viewport)
+        renderBody(currentAvailableWidth())
     }
 
     fun toggleCardMode() {
@@ -791,6 +823,10 @@ internal class FullscreenTableDialog(
     }
 
     private fun currentAvailableWidth(): Int {
+        val safeW = (viewport.width - viewport.paddingLeft - viewport.paddingRight).coerceAtLeast(0)
+        val safeH = (viewport.height - viewport.paddingTop - viewport.paddingBottom).coerceAtLeast(0)
+        val expected = if (landscape) safeH else safeW
+        if (expected > 0) return expected
         val measured = bodyHost.width
         if (measured > 0) return measured
         val metrics = context.resources.displayMetrics

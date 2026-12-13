@@ -19,29 +19,34 @@ object MonitorSettingsUi {
         val enabled = AgentMonitorService.active
         val exempt = activity.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(activity.packageName)
         val text = buildString {
-            append(if (enabled) "正在常驻监控\n${AgentMonitorService.lastStatus}" else "常驻监控未运行")
-            if (prefs.error().isNotBlank()) append("\n${prefs.error()}")
-            append("\n\n开启后默认关注所有 Agent，包括后来新建的 Agent。可在 Agent 的 ⋯ 菜单单独关闭完成提醒。")
-            append("\n\n通知栏会保留监控状态和停止按钮；完成通知只显示电脑、工作空间、Agent 名称及用时，不含对话正文。点击通知进入对应对话。")
-            append("\n\n这是手机常驻连接，不是云推送。耗电会增加。每个 Agent 通常约 15 秒检查一次；重连会核对最新轮次，第一次快照不会通知早已完成的任务。")
-            append("\n\n电池优化：${if (exempt) "已允许不优化" else "仍受优化限制，锁屏可能延迟"}。请在系统电池设置允许 Herdr Pocket 后台运行，并按手机厂商要求允许自启动。强行停止、重启手机或断网期间不能保证实时通知；重启后请打开 App。")
+            append("• 开启后默认关注所有 Agent（可在单个 Agent 的 ⋯ 菜单单独静音）。\n")
+            append("• 通知只展示电脑、工作空间、Agent 名称与用时，不含对话正文。\n")
+            append("• 使用手机常驻连接，约 15 秒检查一次；强行停止、重启手机或断网期间不保证实时通知。\n")
+            append("• 电池优化：${if (exempt) "已允许后台不优化" else "仍受限制，建议在系统电池设置中放行"}。")
         }
-        val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; val p = (20 * resources.displayMetrics.density).toInt(); setPadding(p, p / 2, p, 0) }
-        val soundStatus = TextView(activity).apply { textSize = 14f; setTextColor(AgentStyle.ink) }
+        val d = { v: Int -> AgentStyle.dp(activity, v) }
+        val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(d(20), d(12), d(20), d(8)) }
+        val statusCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(d(14), d(12), d(14), d(12))
+            background = AgentStyle.shape(activity, AgentStyle.background, 12, AgentStyle.border)
+        }
+        statusCard.addView(TextView(activity).apply {
+            this.text = if (enabled) "正在常驻监控 · ${AgentMonitorService.lastStatus}" else "常驻监控未运行"
+            textSize = 14f; typeface = AgentStyle.medium; setTextColor(if (enabled) AgentStyle.accent else AgentStyle.ink)
+        })
+        if (prefs.error().isNotBlank()) statusCard.addView(TextView(activity).apply { this.text = prefs.error(); textSize = 12f; setTextColor(AgentStyle.warning); setPadding(0, d(4), 0, 0) })
+        val soundStatus = TextView(activity).apply { textSize = 12f; setTextColor(AgentStyle.muted); setPadding(0, d(4), 0, 0) }
         fun updateSoundStatus() { soundStatus.text = activity.getString(R.string.monitor_sound_status, MonitorNotifications.completionSoundStatus(activity)) }
-        updateSoundStatus(); body.addView(soundStatus)
-        body.addView(Button(activity).apply {
-            this.text = "测试完成提醒"; isAllCaps = false
-            setOnClickListener {
-                val posted = MonitorNotifications.testCompletion(activity); updateSoundStatus()
-                Toast.makeText(activity, if (posted) "已发送测试通知；若没有声音，请检查下方声音设置、通知音量和勿扰模式" else "测试通知未发送，请先在系统设置中允许完成提醒", Toast.LENGTH_LONG).show()
-            }
-        }, LinearLayout.LayoutParams(-1, -2))
-        body.addView(Button(activity).apply {
-            this.text = "完成提醒声音与弹出设置"; isAllCaps = false
-            setOnClickListener { openCompletionSettings(activity) }
-        }, LinearLayout.LayoutParams(-1, -2))
-        body.addView(TextView(activity).apply { this.text = text; textSize = 14f; setTextColor(AgentStyle.ink) })
+        updateSoundStatus(); statusCard.addView(soundStatus)
+        body.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
+        body.addView(AgentStyle.button(activity, "测试完成提醒") {
+            val posted = MonitorNotifications.testCompletion(activity); updateSoundStatus()
+            Toast.makeText(activity, if (posted) "已发送测试通知；若没有声音，请检查下方声音设置、通知音量和勿扰模式" else "测试通知未发送，请先在系统设置中允许完成提醒", Toast.LENGTH_LONG).show()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(8) })
+        body.addView(AgentStyle.button(activity, "完成提醒声音与弹出设置") {
+            openCompletionSettings(activity)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(14) })
+        body.addView(TextView(activity).apply { this.text = text; textSize = 13f; setTextColor(AgentStyle.muted); setLineSpacing(0f, 1.35f) })
         val dialog = AlertDialog.Builder(activity).setTitle("常驻监控 / 完成提醒").setView(android.widget.ScrollView(activity).apply { addView(body) })
             .setPositiveButton(if (enabled) "停止监控" else "开启常驻监控") { _, _ -> if (enabled) { AgentMonitorService.stop(activity); changed() } else enable() }
             .setNeutralButton("系统设置") { _, _ ->

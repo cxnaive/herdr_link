@@ -26,14 +26,14 @@ class PocketAppearanceTest {
     private fun views(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
     private fun color(context: Context, attr: Int): Int = context.obtainStyledAttributes(intArrayOf(attr)).let { values -> try { values.getColor(0, 0) } finally { values.recycle() } }
 
-    @Test fun existingDarkPaletteIsTheDefaultAndUnknownSettingsFallBackSafely() {
-        assertEquals(PocketTheme.MINT, PocketAppearance.current)
-        assertEquals(0xff111417.toInt(), AgentStyle.background)
-        assertEquals(0xffa6dbc9.toInt(), AgentStyle.accent)
+    @Test fun porcelainLightPaletteIsTheDefaultAndUnknownSettingsFallBackSafely() {
+        assertEquals(PocketTheme.PORCELAIN, PocketAppearance.current)
+        assertEquals(0xffffffff.toInt(), AgentStyle.background)
+        assertEquals(0xff0d6e66.toInt(), AgentStyle.accent)
         app.getSharedPreferences("pocket-appearance", 0).edit().putString("theme", "removed-palette").commit()
-        assertEquals(PocketTheme.MINT, PocketAppearance.load(app))
+        assertEquals(PocketTheme.PORCELAIN, PocketAppearance.load(app))
         app.getSharedPreferences("pocket-appearance", 0).edit().putInt("theme", 7).commit()
-        assertEquals(PocketTheme.MINT, PocketAppearance.load(app))
+        assertEquals(PocketTheme.PORCELAIN, PocketAppearance.load(app))
     }
 
     @Test fun everyThemePersistsAndMatchesItsNativeControlsAndDialogPalette() {
@@ -70,17 +70,17 @@ class PocketAppearanceTest {
 
     @Test fun previewAndCancelDoNotSaveOrChangeTheLiveTheme() {
         var applied: PocketTheme? = null
-        val context = ContextThemeWrapper(app, PocketTheme.MINT.style)
+        val context = ContextThemeWrapper(app, PocketTheme.PORCELAIN.style)
         val dialog = AppearanceDialog.show(context) { applied = it }
         try {
             for (theme in PocketTheme.entries) {
                 views(dialog.window!!.decorView).filterIsInstance<RadioButton>().single { it.tag == theme.id }.performClick()
-                assertEquals(PocketTheme.MINT, PocketAppearance.current)
+                assertEquals(PocketTheme.PORCELAIN, PocketAppearance.current)
                 assertTrue(views(dialog.window!!.decorView).any { it.contentDescription == "${theme.title}配色预览" })
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
             assertNull(applied)
-            assertEquals(PocketTheme.MINT, PocketAppearance.load(app))
+            assertEquals(PocketTheme.PORCELAIN, PocketAppearance.load(app))
         } finally { dialog.dismiss() }
     }
 }

@@ -132,19 +132,19 @@ type BrowserOptions struct {
 
 func DefaultBrowserOptions() BrowserOptions {
 	return BrowserOptions{
-		RecentBytes:          256 * 1024,
+		RecentBytes:          1024 * 1024,
 		MaxRecordBytes:       16 * 1024 * 1024,
 		DefaultPageSize:      defaultPageSize,
 		MaxPageSize:          maxPageSize,
 		ResponseBytes:        1024 * 1024,
-		ActiveWorkers:        1,
+		ActiveWorkers:        2,
 		QueuedPreparations:   4,
 		InterestLease:        30 * time.Second,
 		SnapshotTTL:          15 * time.Minute,
 		SnapshotQuota:        512 * 1024 * 1024,
 		AggregateQuota:       1024 * 1024 * 1024,
 		CursorTTL:            15 * time.Minute,
-		RecentCacheEntries:   4,
+		RecentCacheEntries:   12,
 		RecentCacheItemBytes: 16 * 1024 * 1024,
 		RecentCacheBytes:     64 * 1024 * 1024,
 		RecentCacheTTL:       60 * time.Second,
@@ -1373,10 +1373,12 @@ func boundBrowseEntry(entry Entry, budget int) Entry {
 	entry.Truncated = true
 	if len(entry.Tools) > 0 {
 		entry.Tools = append([]ToolActivity(nil), entry.Tools...)
-		for index := len(entry.Tools) - 1; index >= 0; index-- {
-			entry.Tools[index] = boundBrowseTool(entry.Tools[index])
-			if data, _ := json.Marshal(entry); len(data) <= budget {
-				return entry
+		for _, capBytes := range []int{64 * 1024, 16 * 1024, 4 * 1024, 1024} {
+			for index := len(entry.Tools) - 1; index >= 0; index-- {
+				entry.Tools[index] = boundBrowseToolLimit(entry.Tools[index], capBytes)
+				if data, _ := json.Marshal(entry); len(data) <= budget {
+					return entry
+				}
 			}
 		}
 		for len(entry.Tools) > 0 {
@@ -1399,11 +1401,18 @@ func boundBrowseEntry(entry Entry, budget int) Entry {
 }
 
 func boundBrowseTool(tool ToolActivity) ToolActivity {
-	tool.Truncated = true
-	tool.ID, _ = clampText(tool.ID, 128)
-	tool.Name, _ = clampText(tool.Name, 64)
-	tool.Input, _ = clampText(tool.Input, 1024)
-	tool.Output, _ = clampText(tool.Output, 1024)
+	return boundBrowseToolLimit(tool, 1024)
+}
+
+func boundBrowseToolLimit(tool ToolActivity, fieldCap int) ToolActivity {
+	var idTrunc, nameTrunc, inTrunc, outTrunc bool
+	tool.ID, idTrunc = clampText(tool.ID, 128)
+	tool.Name, nameTrunc = clampText(tool.Name, 64)
+	tool.Input, inTrunc = clampText(tool.Input, fieldCap)
+	tool.Output, outTrunc = clampText(tool.Output, fieldCap)
+	if idTrunc || nameTrunc || inTrunc || outTrunc {
+		tool.Truncated = true
+	}
 	if tool.Name == "" {
 		tool.Name = "Tool"
 	}

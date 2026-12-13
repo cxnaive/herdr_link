@@ -93,17 +93,18 @@ internal class NativeComposerView(context: Context, terminal: Boolean, draft: St
         isHorizontalScrollBarEnabled = false; addView(attachmentRow); visibility = GONE
     }
     private val progress = TextView(context).apply { textSize = 12f; setTextColor(AgentStyle.accent); visibility = GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+    private fun composerBg() = if (PocketAppearance.current.dark) AgentStyle.panel else AgentStyle.background
     init {
-        orientation = VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(8))
-        background = AgentStyle.shape(context, AgentStyle.panel, 16, AgentStyle.border)
-        elevation = 0f; contentDescription = "消息输入区"
+        orientation = VERTICAL; setPadding(dp(10), dp(6), dp(10), dp(8))
+        background = AgentStyle.shape(context, composerBg(), 20, AgentStyle.border)
+        elevation = dp(2).toFloat(); contentDescription = "消息输入区"
         addView(attachmentScroll, LayoutParams(-1, -2).apply { setMargins(dp(4), dp(6), dp(4), 0) })
         editor.apply {
             hint = if (terminal) "先输入文本，发送后单独回车…" else "给 Agent 一个任务…"
             contentDescription = if (terminal) "终端文本" else "消息内容"
-            setTextColor(AgentStyle.ink); setHintTextColor(AgentStyle.muted); textSize = 16f
+            setTextColor(AgentStyle.ink); setHintTextColor(AgentStyle.muted); textSize = 15f
             background = null; gravity = Gravity.TOP or Gravity.START
-            setPadding(dp(10), dp(8), dp(10), dp(4))
+            setPadding(dp(8), dp(8), dp(8), dp(4))
             minLines = 1; maxLines = if (terminal) 4 else 5
             minimumHeight = dp(44)
             inputType = TEXT_INPUT
@@ -113,7 +114,7 @@ internal class NativeComposerView(context: Context, terminal: Boolean, draft: St
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { onDraft(s.toString()) }
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
-            setOnFocusChangeListener { _, focused -> this@NativeComposerView.background = AgentStyle.shape(context, AgentStyle.panel, 16, if (focused) AgentStyle.accent else AgentStyle.border) }
+            setOnFocusChangeListener { _, focused -> this@NativeComposerView.background = AgentStyle.shape(context, composerBg(), 20, if (focused) AgentStyle.accent else AgentStyle.border) }
         }
         addView(editor, LayoutParams(-1, -2))
         addView(progress, LayoutParams(-1, -2).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
@@ -132,7 +133,7 @@ internal class NativeComposerView(context: Context, terminal: Boolean, draft: St
         if (terminal) actions.addView(action("输入方式", "终端输入方式", onInputOptions), LayoutParams(-2, dp(48)))
         actions.addView(View(context), LayoutParams(0, 1, 1f))
         sendButton.apply {
-            background = AgentStyle.ripple(context, AgentStyle.accent, 12)
+            background = AgentStyle.ripple(context, AgentStyle.accent, 24)
             setImageDrawable(AgentIcon("send", AgentStyle.onAccent))
         }
         actions.addView(sendButton, LayoutParams(dp(48), dp(48)))

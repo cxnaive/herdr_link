@@ -7,13 +7,60 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
 const MaxDocumentBytes = 12 * 1024 * 1024
 const DocumentChunkBytes = 512 * 1024
+
+type documentMetaKey struct {
+	root string
+	rel  string
+}
+
+type documentMetaEntry struct {
+	info      os.FileInfo
+	size      int
+	mediaType string
+	kind      string
+	digest    string
+}
+
+var (
+	documentMetaMu    sync.Mutex
+	documentMetaOrder []documentMetaKey
+	documentMetaCache = map[documentMetaKey]documentMetaEntry{}
+)
+
+const maxDocumentMetaEntries = 16
+
+func lookupDocumentMeta(key documentMetaKey, info os.FileInfo) (documentMetaEntry, bool) {
+	documentMetaMu.Lock()
+	defer documentMetaMu.Unlock()
+	entry, ok := documentMetaCache[key]
+	if !ok || !os.SameFile(entry.info, info) || int64(entry.size) != info.Size() || !entry.info.ModTime().Equal(info.ModTime()) {
+		return documentMetaEntry{}, false
+	}
+	return entry, true
+}
+
+func storeDocumentMeta(key documentMetaKey, entry documentMetaEntry) {
+	documentMetaMu.Lock()
+	defer documentMetaMu.Unlock()
+	if _, exists := documentMetaCache[key]; !exists {
+		if len(documentMetaOrder) >= maxDocumentMetaEntries {
+			evict := documentMetaOrder[0]
+			documentMetaOrder = documentMetaOrder[1:]
+			delete(documentMetaCache, evict)
+		}
+		documentMetaOrder = append(documentMetaOrder, key)
+	}
+	documentMetaCache[key] = entry
+}
 
 type DocumentFile struct {
 	Path       string `json:"path"`
@@ -55,6 +102,37 @@ func ReadDocumentChunk(workspace, path, cursor, expected string) (DocumentFile, 
 	if info.Size() > MaxDocumentBytes {
 		return DocumentFile{}, publicError("File exceeds the 12 MiB document preview limit")
 	}
+
+	metaKey := documentMetaKey{root: target.root.path, rel: target.relPath}
+	if cached, ok := lookupDocumentMeta(metaKey, info); ok {
+		if (expected != "" && expected != cached.digest) || offset > cached.size {
+			return DocumentFile{}, publicError("Document changed during download; reopen it")
+		}
+		end := min(offset+DocumentChunkBytes, cached.size)
+		chunk := make([]byte, end-offset)
+		if len(chunk) > 0 {
+			if _, err := file.Seek(int64(offset), io.SeekStart); err != nil {
+				return DocumentFile{}, publicError("File could not be read within the preview limit")
+			}
+			if _, err := io.ReadFull(file, chunk); err != nil {
+				return DocumentFile{}, publicError("File changed while being read; please retry")
+			}
+		}
+		after, err := file.Stat()
+		if err != nil || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+			return DocumentFile{}, publicError("File changed while being read; please retry")
+		}
+		next := ""
+		if end < cached.size {
+			next = strconv.Itoa(end)
+		}
+		return DocumentFile{
+			Path: target.responsePath, MediaType: cached.mediaType, Kind: cached.kind,
+			Data: base64.StdEncoding.EncodeToString(chunk), Size: cached.size, ReadOnly: true,
+			Offset: offset, NextCursor: next, SHA256: cached.digest,
+		}, nil
+	}
+
 	data, err := io.ReadAll(io.LimitReader(file, MaxDocumentBytes+1))
 	if err != nil || len(data) > MaxDocumentBytes {
 		return DocumentFile{}, publicError("File could not be read within the preview limit")
@@ -76,6 +154,9 @@ func ReadDocumentChunk(workspace, path, cursor, expected string) (DocumentFile, 
 		media = "text/plain"
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	storeDocumentMeta(metaKey, documentMetaEntry{
+		info: after, size: len(data), mediaType: media, kind: kind, digest: digest,
+	})
 	if (expected != "" && expected != digest) || offset > len(data) {
 		return DocumentFile{}, publicError("Document changed during download; reopen it")
 	}

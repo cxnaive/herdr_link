@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Recover a contiguous recent turn from actual pages, not from the presence of an old cached user bubble. */
-class ConversationRecentRecovery(private val state: ConversationState, private val maxPages: Int = 32, private val maxBytes: Int = 2 * 1024 * 1024) {
+class ConversationRecentRecovery(private val state: ConversationState, private val maxPages: Int = 32, private val maxBytes: Int = 12 * 1024 * 1024) {
     private var head: JSONObject? = null
     private var window = linkedMapOf<String, JSONObject>()
     private var anchor = ""
@@ -12,7 +12,7 @@ class ConversationRecentRecovery(private val state: ConversationState, private v
     private var bytes = 0
     var next = ""; private set
     private val gap get() = next.isNotBlank() && (window.values.none { it.optString("role") == "user" } || (anchor.isNotBlank() && anchor !in window))
-    val needsMore get() = gap && pages < maxPages && bytes < maxBytes && window.size < 1800
+    val needsMore get() = gap && pages < maxPages && bytes < maxBytes && window.size < 4000
     val incomplete get() = gap
     val size get() = window.size
     fun accept(value: JSONObject) {

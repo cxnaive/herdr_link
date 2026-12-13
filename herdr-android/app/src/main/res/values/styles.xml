@@ -1,44 +1,72 @@
 <resources>
     <!-- Native controls and dialog day/night bases follow the explicit local palette. -->
+    <style name="Theme.HerdrPocket.Porcelain" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0d6e66</item>
+        <item name="android:colorControlNormal">#4b5563</item>
+        <item name="android:colorControlActivated">#0d6e66</item>
+        <item name="android:colorButtonNormal">#ebf0f4</item>
+        <item name="android:textColorPrimary">#111827</item>
+        <item name="android:textColorSecondary">#4b5563</item>
+        <item name="android:textColorHint">#4b5563</item>
+        <item name="android:colorBackground">#ffffff</item>
+        <item name="android:windowBackground">#ffffff</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Porcelain.Dialog</item>
+    </style>
+    <style name="Theme.HerdrPocket.Porcelain.Dialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0d6e66</item>
+        <item name="android:colorControlNormal">#4b5563</item>
+        <item name="android:colorControlActivated">#0d6e66</item>
+        <item name="android:colorButtonNormal">#ebf0f4</item>
+        <item name="android:colorBackground">#f5f7f9</item>
+        <item name="android:textColorPrimary">#111827</item>
+        <item name="android:textColorSecondary">#4b5563</item>
+        <item name="android:textColorHint">#4b5563</item>
+        <item name="android:windowMinWidthMajor">88%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+    </style>
     <style name="Theme.HerdrPocket" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#a6dbc9</item>
-        <item name="android:colorControlNormal">#a5afb9</item>
-        <item name="android:colorControlActivated">#a6dbc9</item>
-        <item name="android:colorButtonNormal">#252c32</item>
-        <item name="android:textColorPrimary">#edf0f3</item>
-        <item name="android:textColorSecondary">#a5afb9</item>
-        <item name="android:textColorHint">#a5afb9</item>
-        <item name="android:colorBackground">#111417</item>
-        <item name="android:windowBackground">#111417</item>
+        <item name="android:colorAccent">#7ee0c6</item>
+        <item name="android:colorControlNormal">#a3aebc</item>
+        <item name="android:colorControlActivated">#7ee0c6</item>
+        <item name="android:colorButtonNormal">#29313a</item>
+        <item name="android:textColorPrimary">#edf1f5</item>
+        <item name="android:textColorSecondary">#a3aebc</item>
+        <item name="android:textColorHint">#a3aebc</item>
+        <item name="android:colorBackground">#181d22</item>
+        <item name="android:windowBackground">#181d22</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Dialog</item>
     </style>
     <style name="Theme.HerdrPocket.Dialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#a6dbc9</item>
-        <item name="android:colorControlNormal">#a5afb9</item>
-        <item name="android:colorControlActivated">#a6dbc9</item>
-        <item name="android:colorButtonNormal">#252c32</item>
-        <item name="android:colorBackground">#1b2025</item>
-        <item name="android:textColorPrimary">#edf0f3</item>
-        <item name="android:textColorSecondary">#a5afb9</item>
-        <item name="android:textColorHint">#a5afb9</item>
+        <item name="android:colorAccent">#7ee0c6</item>
+        <item name="android:colorControlNormal">#a3aebc</item>
+        <item name="android:colorControlActivated">#7ee0c6</item>
+        <item name="android:colorButtonNormal">#29313a</item>
+        <item name="android:colorBackground">#20262d</item>
+        <item name="android:textColorPrimary">#edf1f5</item>
+        <item name="android:textColorSecondary">#a3aebc</item>
+        <item name="android:textColorHint">#a3aebc</item>
         <item name="android:windowMinWidthMajor">88%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>
     <style name="Theme.HerdrPocket.Midnight" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#9cc7ff</item>
-        <item name="android:colorControlNormal">#acbdd5</item>
+        <item name="android:colorControlNormal">#abbbd4</item>
         <item name="android:colorControlActivated">#9cc7ff</item>
-        <item name="android:colorButtonNormal">#21304a</item>
-        <item name="android:textColorPrimary">#e7eef9</item>
-        <item name="android:textColorSecondary">#acbdd5</item>
-        <item name="android:textColorHint">#acbdd5</item>
-        <item name="android:colorBackground">#101826</item>
-        <item name="android:windowBackground">#101826</item>
+        <item name="android:colorButtonNormal">#25344f</item>
+        <item name="android:textColorPrimary">#e8effa</item>
+        <item name="android:textColorSecondary">#abbbd4</item>
+        <item name="android:textColorHint">#abbbd4</item>
+        <item name="android:colorBackground">#141c2b</item>
+        <item name="android:windowBackground">#141c2b</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Midnight.Dialog</item>
@@ -46,27 +74,27 @@
     <style name="Theme.HerdrPocket.Midnight.Dialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#9cc7ff</item>
-        <item name="android:colorControlNormal">#acbdd5</item>
+        <item name="android:colorControlNormal">#abbbd4</item>
         <item name="android:colorControlActivated">#9cc7ff</item>
-        <item name="android:colorButtonNormal">#21304a</item>
-        <item name="android:colorBackground">#172235</item>
-        <item name="android:textColorPrimary">#e7eef9</item>
-        <item name="android:textColorSecondary">#acbdd5</item>
-        <item name="android:textColorHint">#acbdd5</item>
+        <item name="android:colorButtonNormal">#25344f</item>
+        <item name="android:colorBackground">#1c273b</item>
+        <item name="android:textColorPrimary">#e8effa</item>
+        <item name="android:textColorSecondary">#abbbd4</item>
+        <item name="android:textColorHint">#abbbd4</item>
         <item name="android:windowMinWidthMajor">88%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>
     <style name="Theme.HerdrPocket.Plum" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#d4b7f5</item>
-        <item name="android:colorControlNormal">#bcb0c9</item>
+        <item name="android:colorControlNormal">#bbb0ca</item>
         <item name="android:colorControlActivated">#d4b7f5</item>
-        <item name="android:colorButtonNormal">#302938</item>
-        <item name="android:textColorPrimary">#f1eaf7</item>
-        <item name="android:textColorSecondary">#bcb0c9</item>
-        <item name="android:textColorHint">#bcb0c9</item>
-        <item name="android:colorBackground">#191620</item>
-        <item name="android:windowBackground">#191620</item>
+        <item name="android:colorButtonNormal">#302b3e</item>
+        <item name="android:textColorPrimary">#f1ebf7</item>
+        <item name="android:textColorSecondary">#bbb0ca</item>
+        <item name="android:textColorHint">#bbb0ca</item>
+        <item name="android:colorBackground">#1c1924</item>
+        <item name="android:windowBackground">#1c1924</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Plum.Dialog</item>
@@ -74,27 +102,27 @@
     <style name="Theme.HerdrPocket.Plum.Dialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#d4b7f5</item>
-        <item name="android:colorControlNormal">#bcb0c9</item>
+        <item name="android:colorControlNormal">#bbb0ca</item>
         <item name="android:colorControlActivated">#d4b7f5</item>
-        <item name="android:colorButtonNormal">#302938</item>
-        <item name="android:colorBackground">#231f2d</item>
-        <item name="android:textColorPrimary">#f1eaf7</item>
-        <item name="android:textColorSecondary">#bcb0c9</item>
-        <item name="android:textColorHint">#bcb0c9</item>
+        <item name="android:colorButtonNormal">#302b3e</item>
+        <item name="android:colorBackground">#252130</item>
+        <item name="android:textColorPrimary">#f1ebf7</item>
+        <item name="android:textColorSecondary">#bbb0ca</item>
+        <item name="android:textColorHint">#bbb0ca</item>
         <item name="android:windowMinWidthMajor">88%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>
     <style name="Theme.HerdrPocket.Cloud" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#19569f</item>
-        <item name="android:colorControlNormal">#4d6075</item>
+        <item name="android:colorControlNormal">#4b5e73</item>
         <item name="android:colorControlActivated">#19569f</item>
-        <item name="android:colorButtonNormal">#e9eef5</item>
-        <item name="android:textColorPrimary">#1c293a</item>
-        <item name="android:textColorSecondary">#4d6075</item>
-        <item name="android:textColorHint">#4d6075</item>
-        <item name="android:colorBackground">#f4f7fb</item>
-        <item name="android:windowBackground">#f4f7fb</item>
+        <item name="android:colorButtonNormal">#e9eff7</item>
+        <item name="android:textColorPrimary">#152232</item>
+        <item name="android:textColorSecondary">#4b5e73</item>
+        <item name="android:textColorHint">#4b5e73</item>
+        <item name="android:colorBackground">#ffffff</item>
+        <item name="android:windowBackground">#ffffff</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Cloud.Dialog</item>
@@ -102,27 +130,27 @@
     <style name="Theme.HerdrPocket.Cloud.Dialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#19569f</item>
-        <item name="android:colorControlNormal">#4d6075</item>
+        <item name="android:colorControlNormal">#4b5e73</item>
         <item name="android:colorControlActivated">#19569f</item>
-        <item name="android:colorButtonNormal">#e9eef5</item>
-        <item name="android:colorBackground">#ffffff</item>
-        <item name="android:textColorPrimary">#1c293a</item>
-        <item name="android:textColorSecondary">#4d6075</item>
-        <item name="android:textColorHint">#4d6075</item>
+        <item name="android:colorButtonNormal">#e9eff7</item>
+        <item name="android:colorBackground">#f5f7fb</item>
+        <item name="android:textColorPrimary">#152232</item>
+        <item name="android:textColorSecondary">#4b5e73</item>
+        <item name="android:textColorHint">#4b5e73</item>
         <item name="android:windowMinWidthMajor">88%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>
     <style name="Theme.HerdrPocket.Paper" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#775026</item>
-        <item name="android:colorControlNormal">#655848</item>
+        <item name="android:colorControlNormal">#5d5041</item>
         <item name="android:colorControlActivated">#775026</item>
-        <item name="android:colorButtonNormal">#eee7dc</item>
-        <item name="android:textColorPrimary">#30291f</item>
-        <item name="android:textColorSecondary">#655848</item>
-        <item name="android:textColorHint">#655848</item>
-        <item name="android:colorBackground">#f8f4ed</item>
-        <item name="android:windowBackground">#f8f4ed</item>
+        <item name="android:colorButtonNormal">#ece4d7</item>
+        <item name="android:textColorPrimary">#2b241b</item>
+        <item name="android:textColorSecondary">#5d5041</item>
+        <item name="android:textColorHint">#5d5041</item>
+        <item name="android:colorBackground">#fcfaf6</item>
+        <item name="android:windowBackground">#fcfaf6</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:alertDialogTheme">@style/Theme.HerdrPocket.Paper.Dialog</item>
@@ -130,13 +158,13 @@
     <style name="Theme.HerdrPocket.Paper.Dialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#775026</item>
-        <item name="android:colorControlNormal">#655848</item>
+        <item name="android:colorControlNormal">#5d5041</item>
         <item name="android:colorControlActivated">#775026</item>
-        <item name="android:colorButtonNormal">#eee7dc</item>
-        <item name="android:colorBackground">#fffdf7</item>
-        <item name="android:textColorPrimary">#30291f</item>
-        <item name="android:textColorSecondary">#655848</item>
-        <item name="android:textColorHint">#655848</item>
+        <item name="android:colorButtonNormal">#ece4d7</item>
+        <item name="android:colorBackground">#f5f0e7</item>
+        <item name="android:textColorPrimary">#2b241b</item>
+        <item name="android:textColorSecondary">#5d5041</item>
+        <item name="android:textColorHint">#5d5041</item>
         <item name="android:windowMinWidthMajor">88%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>

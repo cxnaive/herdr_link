@@ -370,12 +370,14 @@ func (a *application) operationNotice(c *ui.Context, key string) {
 	if a.operations[key] == "" {
 		return
 	}
-	ui.Column(c).Gap(7).Children(func() {
+	t := c.Theme()
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(6, 10).Radius(8).Background(t.Surface).BorderWidth(1).BorderColor(t.Border).Children(func() {
 		if a.busyOperations[key] {
-			ui.Row(c).Gap(8).Children(func() { ui.Spinner(c).Size(16, 16); ui.Text(c, "正在处理…").FontSize(12) })
+			ui.Spinner(c).Size(14, 14)
+			ui.Text(c, "正在处理…").FontSize(12).TextColor(t.TextMuted)
 		} else {
-			ui.Text(c, "上次操作结果未确认，请先检查 Agent 列表或终端。").TextColor(c.Theme().Warning).FontSize(12)
-			if ui.Button(c, "已核对结果，解除锁定").Clicked() {
+			ui.Text(c, "上次操作尚未确认，建议核对列表或终端。").TextColor(t.Warning).FontSize(12).Grow(1)
+			if ui.Button(c, "忽略并继续").FontSize(12).Clicked() {
 				if err := a.setOperation(key, ""); err != nil {
 					a.status = err.Error()
 				} else {

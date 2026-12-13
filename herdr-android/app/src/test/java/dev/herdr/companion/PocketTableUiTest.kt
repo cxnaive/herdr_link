@@ -12,6 +12,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
@@ -174,6 +177,58 @@ class PocketTableUiTest {
             assertFalse("2-column narrow table should not freeze column 0", plan.freezeFirstColumn)
             assertTrue("2-column narrow table should not wrap in HorizontalScrollView", descendants(tableView).none { it is TableHorizontalScrollView })
         } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun landscapeFullscreenRespectsTopCutoutAndBottomBarInsets() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val previousTheme = PocketAppearance.current
+        try {
+            PocketAppearance.save(activity, PocketTheme.PORCELAIN)
+            val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            activity.setContentView(container)
+            PocketMarkdownView.renderInto(container, wideTableMarkdown, buildMarkwon(activity), textSizeSp = 16f)
+            val tableView = descendants(container).filterIsInstance<PocketTableView>().single()
+            descendants(tableView).first { it.contentDescription == "全屏查看表格" }.performClick()
+            val dialog = ShadowDialog.getLatestDialog() as FullscreenTableDialog
+            val dialogRoot = dialog.window!!.decorView
+            val rotatable = descendants(dialogRoot).filterIsInstance<RotatableViewport>().single()
+
+            // Simulate a phone with a 120px top status bar + punch-hole cutout and 72px bottom nav bar.
+            val topInset = 120
+            val bottomInset = 72
+            shadowOf(Looper.getMainLooper()).idle()
+            val simulatedInsets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 88, 0, bottomInset))
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(0, topInset, 0, 0))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(rotatable, simulatedInsets)
+            descendants(dialogRoot).first { it.contentDescription == "切换横屏与竖屏查看" }.performClick()
+            assertTrue(dialog.landscape)
+            assertTrue(rotatable.rotated)
+            renderSnapshot(dialogRoot, 720, 1600, "porcelain-fullscreen-landscape-insets")
+
+            val shell = rotatable.getChildAt(0)
+            assertEquals(topInset, rotatable.paddingTop)
+            assertEquals(bottomInset, rotatable.paddingBottom)
+            assertEquals("Rotated width must subtract top/bottom insets so left/right edges are never clipped", 1600 - topInset - bottomInset, shell.width)
+            assertEquals("Rotated height must match horizontal safe width", 720, shell.height)
+
+            // Transform shell's 4 local corners into rotatable parent coordinates and verify they stay inside [0, topInset, 720, 1600 - bottomInset].
+            val pts = floatArrayOf(0f, 0f, shell.width.toFloat(), 0f, 0f, shell.height.toFloat(), shell.width.toFloat(), shell.height.toFloat())
+            shell.matrix.mapPoints(pts)
+            for (i in pts.indices step 2) {
+                val px = pts[i] + shell.left
+                val py = pts[i + 1] + shell.top
+                assertTrue("Corner X=$px out of safe horizontal bounds", px in -0.5f..720.5f)
+                assertTrue("Corner Y=$py clipped into top cutout ($topInset) or bottom nav bar (${1600 - bottomInset})", py in (topInset - 0.5f)..(1600 - bottomInset + 0.5f))
+            }
+            dialog.dismiss()
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            PocketAppearance.save(activity, previousTheme)
             controller.pause().stop().destroy()
         }
     }

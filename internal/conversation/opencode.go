@@ -545,7 +545,7 @@ func parseOpenCodeRows(rows []openCodeRow) ([]Entry, bool) {
 			}
 			activity := newToolActivity(part.CallID, part.Tool, input)
 			activity.State = openCodeToolState(part.State.Status)
-			activity.Output, activity.Truncated = clampText(sanitizeText(part.State.Output), maxEntryBytes)
+			activity.Output, activity.Truncated = clampText(sanitizeText(part.State.Output), maxToolOutputBytes)
 			activity.Error = part.State.Status == "error" || strings.TrimSpace(part.State.Error) != "" ||
 				openCodeExitFailed(part.State.Metadata)
 			if activity.Error {
@@ -644,7 +644,7 @@ func parseOpenCodeV2Content(entry *Entry, items []json.RawMessage) bool {
 			}
 			activity := newToolActivity(item.ID, item.Name, input)
 			activity.State = openCodeToolState(item.State.Status)
-			activity.Output, activity.Truncated = clampText(sanitizeText(openCodeV2ToolOutput(item.State.Content, item.State.Output)), maxEntryBytes)
+			activity.Output, activity.Truncated = clampText(sanitizeText(openCodeV2ToolOutput(item.State.Content, item.State.Output)), maxToolOutputBytes)
 			activity.Error = item.State.Status == "error" || openCodeV2ErrorSet(item.State.Error) ||
 				openCodeExitFailed(item.State.Metadata)
 			if activity.Error {

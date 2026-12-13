@@ -164,9 +164,10 @@ class TerminalTcpUiTest {
                 ui.javaClass.getDeclaredMethod("updateSendState").apply{isAccessible=true}.invoke(ui)
                 val uncertainKeys=get(ui,"terminalKeys") as View
                 assertTrue(views(uncertainKeys).filterIsInstance<Button>().none { it.isEnabled })
-                val beforeBlockedRead=requests.count { it.optString("type")=="read_pane" }
+                val beforeRead=requests.count { it.optString("type")=="read_pane" }
                 read.invoke(ui,true,true);shadowOf(Looper.getMainLooper()).idle()
-                assertEquals(beforeBlockedRead,requests.count { it.optString("type")=="read_pane" })
+                waitUntil(root) { requests.count { it.optString("type") == "read_pane" } > beforeRead && !get(ui, "terminalReadPending").let { it as Boolean } }
+                assertTrue("read-only scrollback should remain available while uncertain", requests.count { it.optString("type")=="read_pane" } > beforeRead)
                 shared.vault.remove(delivery);ui.javaClass.getDeclaredMethod("updateSendState").apply{isAccessible=true}.invoke(ui)
                 views(uncertainKeys).filterIsInstance<Button>().first { it.text=="Alt" }.performClick();val oldDialog=ShadowDialog.getLatestDialog() as AlertDialog
                 ui.open("fixture",fixture.agent("b"))

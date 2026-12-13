@@ -57,15 +57,15 @@ class WorkspaceLabelUiTest {
             ui.onEvent(message("computer", JSONObject().put("type", "workspaces").put("workspaces", workspaces())))
             ui.open("computer", selected); shadowOf(Looper.getMainLooper()).idle()
             val subtitle = ui.javaClass.getDeclaredField("identitySubtitle").apply { isAccessible = true }.get(ui) as TextView
-            assertEquals("computer · Benchmark Lab · /work/benchmark", subtitle.text.toString())
+            assertEquals("computer · Benchmark Lab", subtitle.text.toString())
             // Earlier empty workspaces and another computer may arrive after the detail opens.
             ui.onEvent(message("aaa-other-computer", JSONObject().put("type", "workspaces").put("workspaces", JSONArray()
                 .put(workspace("ws-b", "Wrong Computer", 0, "/work/benchmark")))))
             ui.onEvent(message("computer", JSONObject().put("type", "workspaces").put("workspaces", workspaces().put(workspace("empty", "Empty First", 0, "/work/empty")))))
-            assertEquals("computer · Benchmark Lab · /work/benchmark", subtitle.text.toString())
+            assertEquals("computer · Benchmark Lab", subtitle.text.toString())
             val renamed = workspaces(); renamed.getJSONObject(1).put("label", "Benchmark Renamed")
             ui.onEvent(message("computer", JSONObject().put("type", "workspaces").put("workspaces", renamed)))
-            assertEquals("computer · Benchmark Renamed · /work/benchmark", subtitle.text.toString())
+            assertEquals("computer · Benchmark Renamed", subtitle.text.toString())
             val current = ui.javaClass.getDeclaredField("selected").apply { isAccessible = true }.get(ui) as JSONObject
             assertEquals("session-b", current.getString("agent_session_id"))
             assertEquals(WorkspaceBinding.fromAgent("computer", selected), WorkspaceBinding.fromAgent("computer", current))

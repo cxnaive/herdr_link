@@ -43,7 +43,7 @@ func referenceKimiJSONBounded(raw []byte) bool {
 			quoted = true
 		case '{', '[':
 			depth++
-			if depth > 32 {
+			if depth > 128 {
 				return false
 			}
 		case '}', ']':

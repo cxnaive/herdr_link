@@ -199,28 +199,90 @@ func toolValue(v any) string {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return string(b)
 }
+func toolSummaryInline(tool timelineTool) string {
+	name, _ := tool.value["name"].(string)
+	if name == "" {
+		name = "工具"
+	}
+	hint := ""
+	switch raw := tool.value["input"].(type) {
+	case string:
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "{") {
+			var parsed map[string]any
+			if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+				for _, key := range []string{"path", "file", "file_path", "cmd", "command", "query", "pattern"} {
+					if v, ok := parsed[key].(string); ok && strings.TrimSpace(v) != "" {
+						hint = strings.TrimSpace(v)
+						break
+					}
+				}
+			}
+		} else {
+			hint = trimmed
+		}
+	case map[string]any:
+		for _, key := range []string{"path", "file", "file_path", "cmd", "command", "query", "pattern"} {
+			if v, ok := raw[key].(string); ok && strings.TrimSpace(v) != "" {
+				hint = strings.TrimSpace(v)
+				break
+			}
+		}
+	}
+	if i := strings.IndexByte(hint, '\n'); i >= 0 {
+		hint = hint[:i]
+	}
+	if len([]rune(hint)) > 48 {
+		hint = string([]rune(hint)[:48]) + "…"
+	}
+	if hint != "" {
+		return name + " · " + hint
+	}
+	return name
+}
+
+func toolGroupSummary(tools []timelineTool) string {
+	parts := make([]string, 0, min(len(tools), 3))
+	for i := 0; i < len(tools) && i < 3; i++ {
+		if i == 0 && len(tools) == 1 {
+			parts = append(parts, toolSummaryInline(tools[0]))
+		} else {
+			name, _ := tools[i].value["name"].(string)
+			if name == "" {
+				name = "工具"
+			}
+			parts = append(parts, name)
+		}
+	}
+	if len(tools) > 3 {
+		parts = append(parts, fmt.Sprintf("+%d", len(tools)-3))
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (a *application) timelineView(c *ui.Context, m *machine, chat *conversation) {
 	a.configureChatMarkdown(m, chat)
 	blocks := chat.cachedBlocks()
 	if query := strings.ToLower(strings.TrimSpace(chat.search)); query != "" {
 		blocks = chat.filteredBlocks(blocks, query)
 	}
+	t := c.Theme()
 	chat.list.Key = func(i int) any { return blocks[i].key }
 	chat.list.FollowEnd = chat.search == ""
 	ui.List(c.Key(m.config.ID+chat.agent.Identity()), &chat.list, len(blocks), func(i int) {
 		block := blocks[i]
 		bc := c.Key(block.key)
-		ui.Column(bc).MaxWidth(chatContentWidth).FillWidth().AlignSelf(ui.Center).Gap(10).Children(func() {
+		ui.Column(bc).MaxWidth(chatContentWidth).FillWidth().AlignSelf(ui.Center).Gap(8).Children(func() {
 			if e := block.message; e != nil {
 				if e.Role == "user" {
 					ui.Column(bc).FillWidth().AlignItems(ui.End).Gap(8).Children(func() {
 						if e.Text != "" {
-							ui.Text(bc, e.Text).Selectable().MaxWidthPercent(85).Padding(12, 16).Radius(12).Background(c.Theme().Surface)
+							ui.Text(bc, e.Text).Selectable().MaxWidthPercent(85).Padding(10, 15).Radius(14).Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
 						}
 						a.conversationImagesView(bc, m, chat, block.messageImages)
 					})
 				} else {
-					ui.Text(bc, chat.agent.Provider()).FontSize(12).TextColor(c.Theme().TextMuted)
+					ui.Text(bc, chat.agent.Provider()).FontSize(11).Bold().TextColor(t.TextMuted)
 					if e.Text != "" {
 						a.markdownView(bc, chat.markdownText(e.ID, e.Text), chat.md)
 					}
@@ -231,49 +293,84 @@ func (a *application) timelineView(c *ui.Context, m *machine, chat *conversation
 			if chat.folds[block.key] == nil {
 				chat.folds[block.key] = new(bool)
 			}
-			ui.Accordion(bc, func() {
-				if ui.AccordionItem(bc, fmt.Sprintf("%d 项工具调用", len(block.tools)), chat.folds[block.key], func() {
-					ui.Accordion(bc.Key("tools"), func() {
-						for _, tool := range block.tools {
-							tc := bc.Key(tool.key)
-							if chat.folds[tool.key] == nil {
-								chat.folds[tool.key] = new(bool)
-							}
-							name, _ := tool.value["name"].(string)
-							if name == "" {
-								name = "工具详情"
-							}
-							if ui.AccordionItem(tc, name, chat.folds[tool.key], func() {
-								state, _ := tool.value["state"].(string)
-								if state != "" {
-									ui.Text(tc, statusLabel(state)).FontSize(11).TextColor(c.Theme().TextMuted)
+			open := *chat.folds[block.key]
+			groupTitle := fmt.Sprintf("%d 项工具调用", len(block.tools))
+			preview := toolGroupSummary(block.tools)
+			header := ui.Button(bc, "").Label(groupTitle).FillWidth().BorderWidth(0).Background(ui.Transparent).Radius(8).Padding(5, 6).Justify(ui.Start)
+			header.Children(func() {
+				ui.Row(bc).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+					chev := iconChevronRight
+					if open {
+						chev = iconChevronDown
+					}
+					ui.Icon(bc, chev).Size(12, 12).TextColor(t.TextMuted)
+					ui.Icon(bc, iconWrench).Size(13, 13).TextColor(t.TextMuted)
+					ui.Text(bc, groupTitle).FontSize(12).TextColor(t.Text)
+					if preview != "" {
+						ui.Text(bc, preview).FontSize(12).TextColor(t.TextMuted).Grow(1)
+					}
+				})
+			})
+			if header.Clicked() {
+				*chat.folds[block.key] = !open
+				chat.list.HoldPlace()
+			}
+			if *chat.folds[block.key] {
+				ui.Column(bc.Key("tools")).FillWidth().Padding(2, 0, 4, 14).BorderWidth(0, 0, 0, 2).BorderColor(t.Border).Gap(4).Children(func() {
+					for _, tool := range block.tools {
+						tc := bc.Key(tool.key)
+						if chat.folds[tool.key] == nil {
+							chat.folds[tool.key] = new(bool)
+						}
+						name, _ := tool.value["name"].(string)
+						if name == "" {
+							name = "工具详情"
+						}
+						state, _ := tool.value["state"].(string)
+						itemOpen := *chat.folds[tool.key]
+						itemBtn := ui.Button(tc, "").Label(name).FillWidth().BorderWidth(0).Background(ui.Transparent).Radius(7).Padding(5, 8).Justify(ui.Start)
+						itemBtn.Children(func() {
+							ui.Row(tc).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+								chev := iconChevronRight
+								if itemOpen {
+									chev = iconChevronDown
 								}
+								ui.Icon(tc, chev).Size(11, 11).TextColor(t.TextMuted)
+								ui.Icon(tc, iconDot).Size(7, 7).TextColor(statusColor(t, state))
+								ui.Text(tc, name).FontSize(12).Bold().TextColor(t.Text)
+								if state != "" {
+									ui.Text(tc, statusLabel(state)).FontSize(11).TextColor(t.TextMuted)
+								}
+							})
+						})
+						if itemBtn.Clicked() {
+							*chat.folds[tool.key] = !itemOpen
+							chat.list.HoldPlace()
+						}
+						if *chat.folds[tool.key] {
+							ui.Column(tc.Key("detail")).FillWidth().Background(t.Surface).BorderWidth(1).BorderColor(t.Border).Radius(8).Padding(10, 12).Gap(8).Children(func() {
 								for _, field := range []struct{ key, label string }{{"input", "输入"}, {"output", "输出"}} {
 									value := chat.cachedToolValue(tool.key, field.key, tool.value[field.key])
 									if value == "" {
 										continue
 									}
 									fc := tc.Key(field.key)
-									ui.Text(fc, field.label).Bold().FontSize(11).TextColor(c.Theme().TextMuted)
+									ui.Text(fc, field.label).Bold().FontSize(11).TextColor(t.TextMuted)
 									ui.Text(fc, value).Font("monospace").FontSize(12).Selectable()
 								}
-							}).Changed() {
-								chat.list.HoldPlace()
-							}
+							})
 						}
-					})
-				}).Changed() {
-					chat.list.HoldPlace()
-				}
-			})
+					}
+				})
+			}
 			a.conversationImagesView(bc, m, chat, block.images)
 		})
-	}).Grow(1).Padding(14, chatGutter).Gap(20).Children(func() {
+	}).Grow(1).Padding(16, chatGutter).Gap(18).Children(func() {
 		if len(blocks) == 0 {
 			if chat.loading || chat.preparing {
-				ui.Row(c).Gap(10).Children(func() { ui.Spinner(c).Size(20, 20); ui.Text(c, "正在加载对话…").TextColor(c.Theme().TextMuted) })
+				ui.Row(c).Gap(10).Children(func() { ui.Spinner(c).Size(18, 18); ui.Text(c, "正在加载对话…").TextColor(t.TextMuted) })
 			} else {
-				ui.Text(c, "暂无消息").TextColor(c.Theme().TextMuted)
+				ui.Text(c, "暂无消息").TextColor(t.TextMuted)
 			}
 		}
 	})

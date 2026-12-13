@@ -51,6 +51,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     private var conversationBody: LinearLayout? = null
     private var conversationScroll: ScrollView? = null
     private var interactionBody: LinearLayout? = null
+    private var uncertainBanner: LinearLayout? = null
     private var stateLabel: TextView? = null
     private var bindingLabel: TextView? = null
     private var runStatusView: AgentRunStatusView? = null
@@ -233,7 +234,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     }
     private fun render() {
         if (!active) return
-        saveDraft(); terminalKeys?.setAvailable(false); terminalScroll?.let { terminalSavedY = it.scrollY; terminalFollowing = it.followsOutput }; main.removeCallbacks(runTicker); runStatusView = null; host?.removeAllViews(); agentListRows = null; composer = null; composerPanel = null; identityTitle = null; identitySubtitle = null; bindingLabel = null; terminal = null; terminalScroll = null; terminalKeys = null; terminalOlderButton = null; terminalHistorySpinner = null; conversationScroll = null; conversationBody = null; historyControl = null
+        saveDraft(); terminalKeys?.setAvailable(false); terminalScroll?.let { terminalSavedY = it.scrollY; terminalFollowing = it.followsOutput }; main.removeCallbacks(runTicker); runStatusView = null; uncertainBanner = null; host?.removeAllViews(); agentListRows = null; composer = null; composerPanel = null; identityTitle = null; identitySubtitle = null; bindingLabel = null; terminal = null; terminalScroll = null; terminalKeys = null; terminalOlderButton = null; terminalHistorySpinner = null; conversationScroll = null; conversationBody = null; historyControl = null
         updateImageAvailability(); detailVisibility(selected != null)
         if (selected == null) renderList() else renderAgent()
     }
@@ -245,16 +246,18 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val layout = column(16); target.addView(layout, FrameLayout.LayoutParams(AgentStyle.contentWidth(context, 720), -1, Gravity.CENTER_HORIZONTAL))
         val controls = row()
         val expanded = context.resources.configuration.screenWidthDp >= 600
-        controls.addView(AgentStyle.button(context, "新建 Agent", primary = true) { launchAgent() }, LinearLayout.LayoutParams(if (expanded) dp(140) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(6) })
-        controls.addView(AgentStyle.button(context, "新建终端", subtle = true) { createTerminal() }, LinearLayout.LayoutParams(if (expanded) dp(120) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(6) })
+        controls.addView(AgentStyle.button(context, "新建 Agent", primary = true) { launchAgent() }, LinearLayout.LayoutParams(if (expanded) dp(140) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(8) })
+        controls.addView(AgentStyle.button(context, "新建终端") { createTerminal() }, LinearLayout.LayoutParams(if (expanded) dp(116) else 0, dp(48), if (expanded) 0f else 1f).apply { marginEnd = dp(6) })
         if (expanded) controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         controls.addView(AgentStyle.button(context, "电脑管理", subtle = true) { chooseRelay(::manageRelay) }, LinearLayout.LayoutParams(-2, dp(48)))
         controls.addView(AgentStyle.iconButton(context, "refresh", "刷新") { inventory().keys.forEach { engine.send(it, JSONObject().put("type", "refresh_agents")) } }, LinearLayout.LayoutParams(dp(48), dp(48)))
         layout.addView(controls)
-        monitorButton = AgentStyle.button(context, "常驻监控 / 完成提醒", subtle = true, action = monitoring).also { layout.addView(it, LinearLayout.LayoutParams(-1, dp(48))) }; updateMonitorControls()
+        monitorButton = AgentStyle.button(context, "常驻监控 / 完成提醒") { monitoring() }.also {
+            layout.addView(it, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8); bottomMargin = dp(4) })
+        }; updateMonitorControls()
         val filter = EditText(context).apply { hint = "搜索电脑、工作空间或 Agent"; contentDescription = "搜索工作空间、Tab、Agent 或电脑"; setTextColor(textInk); setHintTextColor(muted); setSingleLine(); setText(search) }
         val rows = column(0).also { agentListRows = it }
-        filter.addTextChangedListener(simpleWatcher { search = it; fillAgentRows(rows) }); layout.addView(AgentStyle.search(context, filter), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(20) })
+        filter.addTextChangedListener(simpleWatcher { search = it; fillAgentRows(rows) }); layout.addView(AgentStyle.search(context, filter), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(16) })
         layout.addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(rows) }, LinearLayout.LayoutParams(-1, 0, 1f)); fillAgentRows(rows)
     }
     private fun workspaceTitle(id: String, agent: JSONObject): String =
@@ -324,50 +327,69 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         })
         section.addView(workspaceHeader)
         if (!expanded) return section
-        val agentRows = column(0).apply { setPadding(dp(28), 0, 0, 0) }
+        val agentRows = column(0).apply { setPadding(dp(6), dp(4), 0, 0) }
         section.addView(agentRows)
         if (members.isEmpty()) agentRows.addView(label("这个工作空间还没有 Agent，可点击上方 ＋ Agent 新建。", 13, muted))
         for ((_, agents) in members.groupBy { it.optString("tab_id").ifBlank { it.optString("pane_id") } }) {
             val first = agents.first()
-            if (agents.size > 1) agentRows.addView(label("${first.optInt("tab_number").takeIf { it > 0 }?.let { "$it  " }.orEmpty()}${name(first)}", 14, muted)
-                .apply { setPadding(dp(4), dp(14), 0, dp(8)); contentDescription = "Tab：${name(first)}" })
+            if (agents.size > 1) agentRows.addView(label("${first.optInt("tab_number").takeIf { it > 0 }?.let { "$it  " }.orEmpty()}${name(first)}", 13, muted)
+                .apply { setPadding(dp(4), dp(10), 0, dp(6)); contentDescription = "Tab：${name(first)}" })
             for (agent in agents) {
-                val card = column(0).apply { setPadding(dp(2), dp(12), dp(2), dp(4)) }
+                val card = column(0).apply {
+                    setPadding(dp(12), dp(10), dp(6), dp(4))
+                    background = AgentStyle.card(context, 14)
+                }
                 val cardHeader = row()
-                cardHeader.addView(label(name(agent), 17, textInk).apply { typeface = AgentStyle.medium; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; contentDescription = "Tab：${name(agent)}"; setOnClickListener { open(group.relay, agent) }; isFocusable = true; minimumHeight = dp(48); gravity = Gravity.CENTER_VERTICAL }, weight())
+                val status = when (agent.optString("status")) { "blocked" -> "需要处理"; "working" -> "运行中"; "done" -> "已完成"; else -> "空闲" }
+                val statusColor = when (agent.optString("status")) { "working", "done" -> accent; "blocked" -> AgentStyle.warning; else -> muted }
+                cardHeader.addView(ImageView(context).apply {
+                    setImageDrawable(AgentIcon("dot", statusColor)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) })
+                val titleCol = column(0).apply {
+                    isFocusable = true; minimumHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
+                    contentDescription = "Tab：${name(agent)}"; setOnClickListener { open(group.relay, agent) }
+                }
+                titleCol.addView(label(name(agent), 16, textInk).apply { typeface = AgentStyle.medium; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                titleCol.addView(label("${AgentPresentation.provider(agent)} · $status" + if (agents.size > 1) " · ${agent.optString("pane_id")}" else "", 12, statusColor).apply { setPadding(0, dp(2), 0, 0) })
+                cardHeader.addView(titleCol, weight())
                 cardHeader.addView(AgentStyle.iconButton(context, "more", "管理 ${name(agent)}") {
                     val captured = JSONObject(agent.toString())
-                    AlertDialog.Builder(context).setTitle(name(captured)).setItems(arrayOf("重命名 Agent", "模型 / 思考强度", "打开管理详情", MonitorSettingsUi.muteLabel(context, group.relay, captured))) { _, choice -> when (choice) {
+                    val items = arrayOf("重命名 Agent", "模型 / 思考强度", "重启 Agent", MonitorSettingsUi.muteLabel(context, group.relay, captured), "停止 Agent", "清空会话", "Git 状态")
+                    AlertDialog.Builder(context).setTitle(name(captured)).setItems(items) { _, choice -> when (choice) {
                         0 -> renameAgent(group.relay, captured)
                         1 -> modelSettings(group.relay, captured)
-                        2 -> { open(group.relay, captured); manageAgent() }
+                        2 -> confirmAgentAction(group.relay, captured, "重启", "agent_restart")
                         3 -> { MonitorSettingsUi.toggle(context, group.relay, captured); if (active && selected == null) renderList() }
+                        4 -> confirmAgentAction(group.relay, captured, "停止", "agent_stop")
+                        5 -> confirmAgentAction(group.relay, captured, "清空", "agent_clear")
+                        6 -> { open(group.relay, captured); gitStatus() }
                     } }.show()
                 }, LinearLayout.LayoutParams(dp(48), dp(48)))
                 card.addView(cardHeader)
-                val status = when (agent.optString("status")) { "blocked" -> "需要处理"; "working" -> "运行中"; "done" -> "已完成"; else -> "空闲" }
-                val statusColor = when (agent.optString("status")) { "working", "done" -> accent; "blocked" -> AgentStyle.warning; else -> muted }
-                card.addView(label("${AgentPresentation.provider(agent)} · $status" + if (agents.size > 1) " · ${agent.optString("pane_id")}" else "", 12, statusColor).apply { setPadding(0, 0, 0, dp(6)) })
-                if (runCatching { MonitorPreferences(context).muted(MonitorIdentity.key(group.relay, agent)) }.getOrDefault(false)) card.addView(label("完成提醒已关闭", 11, muted))
-                if (agent.optString("cwd") != group.path) card.addView(label(agent.optString("cwd"), 11, muted))
-                if (agent.optString("status") == "blocked") card.addView(label(agent.optString("prompt").take(220), 13, textInk))
-                val actions = row()
+                if (runCatching { MonitorPreferences(context).muted(MonitorIdentity.key(group.relay, agent)) }.getOrDefault(false)) card.addView(label("完成提醒已关闭", 11, muted).apply { setPadding(dp(22), 0, 0, dp(4)) })
+                if (agent.optString("cwd") != group.path) card.addView(label(agent.optString("cwd"), 11, muted).apply { setPadding(dp(22), 0, 0, dp(4)) })
+                if (agent.optString("status") == "blocked") card.addView(label(agent.optString("prompt").take(220), 13, textInk).apply { setPadding(dp(22), dp(2), dp(8), dp(6)) })
+                val actions = row().apply { setPadding(0, dp(2), dp(6), 0) }
                 if (!AgentPresentation.terminalOnly(agent)) actions.addView(AgentStyle.button(context, "打开对话", subtle = true) { open(group.relay, agent) }, weight())
                 actions.addView(AgentStyle.button(context, "终端", subtle = true) { open(group.relay, agent); mode = "terminal"; render() }, weight())
                 actions.addView(AgentStyle.button(context, "工作区", subtle = true) { workspace(group.relay, agent) }, weight())
                 card.addView(actions)
-                agentRows.addView(card, LinearLayout.LayoutParams(-1, -2))
-                agentRows.addView(View(context).apply { setBackgroundColor(AgentStyle.border); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(-1, dp(1)))
+                agentRows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             }
         }
         return section
+    }
+    private fun showBindingBanner(agent: JSONObject): Boolean {
+        if (AgentPresentation.terminalOnly(agent)) return true
+        val state = agent.optString("binding_state")
+        return state.isNotBlank() && state != "verified"
     }
     private fun updateIdentity() {
         val agent = selected ?: return
         identityTitle?.text = name(agent)
         bindingLabel?.text = if (mode == "terminal") PrimarySessionBinding.terminalLabel(agent) else PrimarySessionBinding.label(agent)
-        bindingLabel?.visibility = if (agent.optString("binding_state").isBlank() && !AgentPresentation.terminalOnly(agent)) View.GONE else View.VISIBLE
-        identitySubtitle?.text = "${relayName(relay)} · ${workspaceTitle(relay, agent)} · ${agent.optString("cwd")}"
+        bindingLabel?.visibility = if (showBindingBanner(agent)) View.VISIBLE else View.GONE
+        identitySubtitle?.text = "${relayName(relay)} · ${workspaceTitle(relay, agent)}"
     }
     private fun renderAgent() {
         val agent = selected ?: return
@@ -376,48 +398,54 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                 terminalKeys?.setCompact(View.MeasureSpec.getSize(heightMeasureSpec)<dp(580))
                 super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             }
-        }.apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }; body = layout; host?.addView(layout, FrameLayout.LayoutParams(AgentStyle.contentWidth(context), -1, Gravity.CENTER_HORIZONTAL))
+        }.apply { orientation=LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(8)) }; body = layout; host?.addView(layout, FrameLayout.LayoutParams(AgentStyle.contentWidth(context), -1, Gravity.CENTER_HORIZONTAL))
         val header = row()
-        header.addView(AgentStyle.iconButton(context, "back", "返回 Agents") { back() }, LinearLayout.LayoutParams(dp(48), dp(56)))
+        header.addView(AgentStyle.iconButton(context, "back", "返回 Agents") { back() }, LinearLayout.LayoutParams(dp(48), dp(52)))
         val identity = column(0)
-        identity.addView(label(name(agent), 18, textInk).apply { identityTitle = this; typeface = AgentStyle.medium; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(2)) })
-        identity.addView(label("${relayName(relay)} · ${workspaceTitle(relay, agent)} · ${agent.optString("cwd")}", 11, muted).apply { identitySubtitle = this; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE; setPadding(0, 0, 0, 0) })
+        identity.addView(label(name(agent), 17, textInk).apply { identityTitle = this; typeface = AgentStyle.medium; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(1)) })
+        identity.addView(label("${relayName(relay)} · ${workspaceTitle(relay, agent)}", 12, muted).apply { identitySubtitle = this; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0) })
         header.addView(identity, weight())
-        header.addView(AgentStyle.iconButton(context, "more", "对话选项") { conversationOptions() }, LinearLayout.LayoutParams(dp(48), dp(56)))
-        layout.addView(header, LinearLayout.LayoutParams(-1, dp(64)))
-        val tabs = row().apply { setPadding(0, dp(2), 0, dp(2)) }
+        header.addView(AgentStyle.iconButton(context, "search", "搜索对话") { showSearch() }, LinearLayout.LayoutParams(dp(44), dp(52)))
+        header.addView(AgentStyle.iconButton(context, "more", "对话选项") { conversationOptions() }, LinearLayout.LayoutParams(dp(48), dp(52)))
+        layout.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
+        val tabs = row().apply {
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = AgentStyle.shape(context, AgentStyle.panel, 12, AgentStyle.border)
+        }
         for ((id, title) in listOf("conversation" to "对话", "terminal" to "终端", "workspace" to "工作区")) {
             if (id == "conversation" && AgentPresentation.terminalOnly(agent)) continue
+            val activeTab = id == mode
             tabs.addView(TextView(context).apply {
                 text = title; textSize = 13f; gravity = Gravity.CENTER; isFocusable = true
-                setTextColor(if (id == mode) accent else muted); setTypeface(typeface, if (id == mode) Typeface.BOLD else Typeface.NORMAL)
-                background = AgentStyle.ripple(context, if (id == mode) AgentStyle.selected else Color.TRANSPARENT, 8)
-                contentDescription = title; isSelected = id == mode; AgentStyle.actionSemantics(this)
+                setTextColor(if (activeTab) textInk else muted); typeface = if (activeTab) AgentStyle.medium else Typeface.DEFAULT
+                background = if (activeTab) AgentStyle.ripple(context, AgentStyle.background, 9, AgentStyle.border) else AgentStyle.ripple(context, Color.TRANSPARENT, 9)
+                contentDescription = title; isSelected = activeTab; AgentStyle.actionSemantics(this)
                 setOnClickListener { if (id == "workspace") current()?.let { workspace(relay, it) } else if (mode != id) { saveDraft(); stopStreams(); mode = id; render() } }
-            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
-        }; layout.addView(tabs)
-        bindingLabel = label(if (mode == "terminal") PrimarySessionBinding.terminalLabel(agent) else PrimarySessionBinding.label(agent), 12, muted).apply {
-            setPadding(dp(2), dp(6), dp(2), dp(6))
-            visibility = if (agent.optString("binding_state").isBlank() && !AgentPresentation.terminalOnly(agent)) View.GONE else View.VISIBLE
+            }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        }; layout.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        bindingLabel = label(if (mode == "terminal") PrimarySessionBinding.terminalLabel(agent) else PrimarySessionBinding.label(agent), 12, AgentStyle.warning).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = AgentStyle.shape(context, AgentStyle.panel, 10, AgentStyle.border)
+            visibility = if (showBindingBanner(agent)) View.VISIBLE else View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }.also { layout.addView(it) }
+        }.also { layout.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }) }
         runStatusView = AgentRunStatusView(context) {
             if (SystemClock.elapsedRealtime() >= runRefreshAt && !runPending) { readRunStatus(); updateRunStatus() }
-        }.also { layout.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
+        }.also { layout.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }) }
         updateRunStatus()
-        stateLabel = label(if (mode == "conversation" && conversation.entries.isNotEmpty()) "已恢复 ${conversation.entries.size} 条内存缓存，正在同步…" else "正在同步…", 11, muted).apply { setPadding(dp(2), dp(4), dp(2), dp(4)) }; layout.addView(stateLabel)
+        stateLabel = label(if (mode == "conversation" && conversation.entries.isNotEmpty()) "已恢复 ${conversation.entries.size} 条内存缓存，正在同步…" else "正在同步…", 11, muted).apply { setPadding(dp(4), dp(2), dp(4), dp(4)) }; layout.addView(stateLabel)
         if (mode == "conversation") {
-            conversationBody = column(0).apply { setPadding(0, dp(8), 0, dp(20)) }
+            conversationBody = column(0).apply { setPadding(0, dp(6), 0, dp(16)) }
             conversationScroll = ScrollView(context).apply { addView(conversationBody); isFillViewport = true; isVerticalScrollBarEnabled = false }
             layout.addView(conversationScroll, LinearLayout.LayoutParams(-1, 0, 1f)); renderConversation()
         } else {
             val output = NativeTerminalView(context); terminal = output
-            val controls = row()
+            val controls = row().apply { setPadding(0, dp(2), 0, dp(6)) }
             terminalHistorySpinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply { contentDescription="正在加载终端历史"; visibility=View.GONE; indeterminateTintList=android.content.res.ColorStateList.valueOf(accent) }
-            controls.addView(terminalHistorySpinner,LinearLayout.LayoutParams(dp(18),dp(18)))
-            terminalOlderButton = button("更早输出") { if(terminalHasMore) readPane(true) else noMoreTerminalHistory() }.also { controls.addView(it,weight()) }
-            controls.addView(button(if (output.wrapToPhone) "手机换行" else "原始列宽") { output.toggleWrap(); renderTerminalWrapLabel(controls, output) }, weight())
-            controls.addView(button("回到底部") { terminalScroll?.jumpToBottom() }, weight())
+            controls.addView(terminalHistorySpinner,LinearLayout.LayoutParams(dp(16),dp(16)).apply { marginEnd = dp(4) })
+            terminalOlderButton = button("更早输出") { if(terminalHasMore) readPane(true) else noMoreTerminalHistory() }.also { controls.addView(it, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }) }
+            controls.addView(button(if (output.wrapToPhone) "手机换行" else "原始列宽") { output.toggleWrap(); renderTerminalWrapLabel(controls, output) }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+            controls.addView(button("回到底部") { terminalScroll?.jumpToBottom() }, LinearLayout.LayoutParams(0, dp(40), 1f))
             layout.addView(controls)
             terminalScroll = TerminalViewport(context,output).apply {
                 onReadingHistory = { terminalFollowing = !it; updateTerminalStatus() }
@@ -430,6 +458,17 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             }
         }
         interactionBody = column(0); layout.addView(interactionBody); updateInteraction()
+        uncertainBanner = row().apply {
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = AgentStyle.shape(context, AgentStyle.panel, 12, AgentStyle.border)
+            visibility = View.GONE
+            addView(label("上次投递未确认，核对后可继续发送", 12, AgentStyle.warning), weight())
+            addView(AgentStyle.button(context, "忽略并继续", subtle = true) {
+                val delivery = deliveryKey()
+                if (delivery in pendingMutations) toast("请求仍在等待响应，请稍候")
+                else { vault.remove(delivery); updateSendState(); updateInteraction() }
+            }.apply { minimumHeight = dp(36); minHeight = dp(36) }, LinearLayout.LayoutParams(-2, dp(36)))
+        }.also { layout.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }) }
         val panel = NativeComposerView(context, mode == "terminal", uiDraft,
             { uiDraft = it; updateSendState() }, { if (writable()) pickAttachment() else toast("当前设备只读或未连接") },
             ::slashCommands, ::inputMenu, ::sendText)
@@ -444,19 +483,62 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     }
 
     private fun conversationOptions() {
-        val items = if (mode == "conversation") arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "在此工作空间新建终端", "更早消息", "搜索 / 复制", "刷新", "管理 Agent") else arrayOf("重命名 Agent", "模型 / 思考强度", "在此工作空间新建 Agent", "在此工作空间新建终端", "字号 ＋", "字号 −", "搜索 / 复制", "刷新", "管理 Agent")
-        val choices = items + arrayOf(selected?.let { MonitorSettingsUi.muteLabel(context, relay, it) }.orEmpty(), "常驻监控设置") +
-            if (selected?.optString("agent") == "codex") arrayOf("会话绑定诊断") else emptyArray()
-        AlertDialog.Builder(context).setItems(choices) { _, index -> when (choices[index]) {
-            "关闭此 Agent 完成提醒", "开启此 Agent 完成提醒" -> selected?.let { MonitorSettingsUi.toggle(context, relay, it) }
-            "常驻监控设置" -> monitoring()
-            "会话绑定诊断" -> showBindingDiagnostics()
+        val primary = buildList {
+            add("重命名 Agent")
+            if (selected?.optString("agent") == "codex") add("模型 / 思考强度")
+            add("Git 状态")
+            add("刷新")
+            if (mode == "conversation") {
+                add("复制最新回复")
+                add("更早消息")
+            } else {
+                add("字号 ＋")
+                add("字号 −")
+            }
+            add("重启 Agent")
+            add("停止 Agent")
+            add("清空会话")
+            selected?.let { add(MonitorSettingsUi.muteLabel(context, relay, it)) }
+            val showDiagInPrimary = selected?.optString("agent") == "codex" && !PrimarySessionBinding.writable(selected)
+            if (showDiagInPrimary) add("会话绑定诊断")
+            add("更多操作…")
+        }.toTypedArray()
+        AlertDialog.Builder(context).setItems(primary) { _, index -> when (primary[index]) {
             "重命名 Agent" -> selected?.let { renameAgent(relay, JSONObject(it.toString())) }
             "模型 / 思考强度" -> selected?.let { modelSettings(relay, JSONObject(it.toString())) }
+            "Git 状态" -> gitStatus()
+            "刷新" -> if (mode == "terminal") readPane() else loadHistory()
+            "复制最新回复" -> request("copy_agent_response") { data, error -> if (error != null) toast(error) else copy(data?.optString("text").orEmpty()) }
+            "更早消息" -> loadHistory(true)
+            "字号 ＋" -> terminal?.fontSize(1)
+            "字号 −" -> terminal?.fontSize(-1)
+            "重启 Agent" -> selected?.let { confirmAgentAction(relay, JSONObject(it.toString()), "重启", "agent_restart") }
+            "停止 Agent" -> selected?.let { confirmAgentAction(relay, JSONObject(it.toString()), "停止", "agent_stop") }
+            "清空会话" -> selected?.let { confirmAgentAction(relay, JSONObject(it.toString()), "清空", "agent_clear") }
+            "关闭此 Agent 完成提醒", "开启此 Agent 完成提醒" -> selected?.let { MonitorSettingsUi.toggle(context, relay, it) }
+            "会话绑定诊断" -> showBindingDiagnostics()
+            "更多操作…" -> secondaryConversationOptions()
+        } }.show()
+    }
+    private fun secondaryConversationOptions() {
+        val showDiagInPrimary = selected?.optString("agent") == "codex" && !PrimarySessionBinding.writable(selected)
+        val extras = buildList {
+            add("在此工作空间新建 Agent")
+            add("在此工作空间新建终端")
+            add("活动记录")
+            add("朗读最新回复")
+            add("移动标签顺序")
+            add("常驻监控设置")
+            if (selected?.optString("agent") == "codex" && !showDiagInPrimary) add("会话绑定诊断")
+        }.toTypedArray()
+        AlertDialog.Builder(context).setTitle("更多操作").setItems(extras) { _, index -> when (extras[index]) {
             "在此工作空间新建 Agent" -> selected?.let { launchInWorkspace(relay, it.optString("workspace_id"), AgentPresentation.server(it)) }
             "在此工作空间新建终端" -> selected?.let { createTerminalInWorkspace(relay, it.optString("workspace_id"), AgentPresentation.server(it)) }
-            "更早消息" -> loadHistory(true); "搜索 / 复制" -> showSearch(); "刷新" -> if (mode == "terminal") readPane() else loadHistory()
-            "字号 ＋" -> terminal?.fontSize(1); "字号 −" -> terminal?.fontSize(-1); "管理 Agent" -> manageAgent()
+            "活动记录" -> activity(relay)
+            "朗读最新回复" -> request("copy_agent_response") { data, error -> if (error != null) toast(error) else speak(data?.optString("text").orEmpty()) }
+            "移动标签顺序" -> form("移动标签", listOf("目标位置（从 1 起）" to "1")) { values -> values[0].toIntOrNull()?.let { mutate("tab_reorder", JSONObject().put("insert_index", (it - 1).coerceAtLeast(0))) } }
+            "常驻监控设置" -> monitoring()
+            "会话绑定诊断" -> showBindingDiagnostics()
         } }.show()
     }
     private fun showBindingDiagnostics() {
@@ -483,7 +565,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val available = (if (mode == "terminal") terminalWritable() else writable()) && !inputPending && !uploading && !uncertain && !loadingOlderTerminal
         terminalKeys?.setAvailable(active && mode == "terminal" && available)
         composerPanel?.setAvailability(available && (uiDraft.isNotBlank() || attachments.length() > 0), available && writable() && !frame.optBoolean("no_echo") && selected?.optString("agent") !in listOf("pi", "omp"))
-        if (uncertain) stateLabel?.text = "上次操作结果未确认。刷新终端并核对后，在输入方式中解除。"
+        uncertainBanner?.visibility = if (uncertain) View.VISIBLE else View.GONE
+        if (uncertain) stateLabel?.text = "上次操作结果未确认，可点下方「忽略并继续」解除。"
     }
     private fun startStreams() {
         updateImageAvailability()
@@ -662,18 +745,20 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                     val entry = block.entry
                     val isUser = entry.optString("role") == "user"
                     val box = column(if (isUser) 12 else 2).apply {
-                        if (isUser) background = AgentStyle.shape(context, AgentStyle.panel, 12)
+                        if (isUser) background = AgentStyle.shape(context, AgentStyle.panel, 18, AgentStyle.border)
                     }
                     if (!isUser && entry.optString("text").isNotBlank()) {
                         val author = row()
                         author.addView(label(selected?.let(::name).orEmpty(), 12, muted).apply { typeface = AgentStyle.medium; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, weight())
-                        box.addView(author, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                        box.addView(author, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
                     }
                     if (entry.optString("text").isNotBlank()) {
-                        PocketMarkdownView.renderInto(box, entry.optString("text"), renderMarkdown, textSizeSp = 16f, lineSpacingMultiplier = 1.22f)
+                        PocketMarkdownView.renderInto(box, entry.optString("text"), renderMarkdown, textSizeSp = 15.5f, lineSpacingMultiplier = 1.28f)
                     }
                     if (entry.optBoolean("truncated")) box.addView(label("此条内容已截断", 11, muted))
-                    container.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18); if (isUser) marginStart = dp(36) })
+                    val params = if (isUser) LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; marginStart = dp(48); bottomMargin = dp(16) }
+                        else LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
+                    container.addView(box, params)
                     if ((entry.optJSONArray("tools")?.length() ?: 0) == 0) renderConversationImages(container, entry, mutableSetOf())
                 }
             }
@@ -737,7 +822,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     }
     private fun updateTerminalControls() {
         terminalOlderButton?.text = if (loadingOlderTerminal) "读取中…" else "更早输出"
-        terminalOlderButton?.isEnabled = active && !terminalReadPending && !inputPending && !uncertain && !uploading && relay in online && current()!=null
+        terminalOlderButton?.isEnabled = active && !terminalReadPending && !inputPending && !uploading && relay in online && current()!=null
         terminalHistorySpinner?.visibility = if (loadingOlderTerminal) View.VISIBLE else View.GONE
     }
     private fun updateTerminalStatus() {
@@ -761,7 +846,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     }
     private fun readPane(older: Boolean = false, automatic: Boolean = false) {
         if (terminalReadPending || !active || mode!="terminal" || current()==null || relay !in online) return
-        if (older && (inputPending || uncertain || uploading)) return
+        if (older && (inputPending || uploading)) return
         if (older && terminalHistoryLines>=10000) { terminalHistoryMessage="已请求最多 10,000 行；程序内部历史可用 PgUp/PgDn 或对话页查看"; updateTerminalStatus(); if(!automatic) noMoreTerminalHistory(); return }
         val requested = if(older) (terminalHistoryLines+1000).coerceAtMost(10000) else terminalHistoryLines
         val previousRows = content.count { it=='\n' } + if(content.isEmpty()) 0 else 1
@@ -883,7 +968,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         mutate(type, payload.put("interaction_id", captured.getString("id")))
     }
     private fun sendText() {
-        val text = composer?.text?.toString().orEmpty(); if (text.isBlank() && attachments.length() == 0) return
+        val raw = composer?.text?.toString().orEmpty(); if (raw.isBlank() && attachments.length() == 0) return
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n')
         if (frame.optBoolean("no_echo")) { if (System.currentTimeMillis() - frameObservedAt > 15000) { readPane(); toast("请在最新终端画面确认隐私输入"); return }; mutate("send_secret", JSONObject().put("text", text), true); return }
         if (mode == "terminal") {
             if (text.any { it.code < 32 || it.code in 127..159 } || text.toByteArray().size > 65536) { toast("终端文本需要单行、无控制字符；Enter 单独发送"); return }
@@ -931,7 +1017,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             if(index < keys.size) { sendKeys(keys[index].second); return@setItems }
             when(index-keys.size) {
                 0 -> { val delivery = deliveryKey(); AlertDialog.Builder(context).setMessage("请先刷新并确认上次输入是否已经执行。解除后不会自动重发。 ").setPositiveButton("我已核对") { _, _ -> if (!selectedCurrent()) return@setPositiveButton; if (delivery in pendingMutations) toast("请求仍在等待响应，请稍后核对") else { vault.remove(delivery); updateSendState(); updateInteraction() } }.setNegativeButton("取消", null).show() }
-                1 -> form("终端尺寸", listOf("列数（40–240）" to "100", "行数（10–120）" to "32")) { values -> if (!selectedCurrent()) return@form; val cols = values[0].toIntOrNull(); val rows = values[1].toIntOrNull(); if (cols !in 40..240 || rows !in 10..120) toast("尺寸超出范围") else mutate("lease_pane_size", JSONObject().put("columns", cols).put("rows", rows).put("opt_in", true)) }
+                1 -> form("终端尺寸", listOf("列数（40–512）" to "100", "行数（10–256）" to "32")) { values -> if (!selectedCurrent()) return@form; val cols = values[0].toIntOrNull(); val rows = values[1].toIntOrNull(); if (cols !in 40..512 || rows !in 10..256) toast("尺寸超出范围") else mutate("lease_pane_size", JSONObject().put("columns", cols).put("rows", rows).put("opt_in", true)) }
                 2 -> current()?.optJSONObject("interaction")?.takeIf { it.optBoolean("can_chat") }?.let { questionAction("clarify_question", it, JSONObject()) }
                 3 -> AlertDialog.Builder(context).setTitle("功能键").setItems((1..12).map { "F$it" }.toTypedArray()) { _, n -> if(selectedCurrent()) sendKeys("f${n + 1}") }.show()
                 4 -> form("组合键", listOf("例如 C-a、M-x、S-Tab" to "C-a")) { values -> if (selectedCurrent() && values[0].matches(Regex("(?:(?:C|M|S)-){1,3}(?:[A-Za-z0-9]|Tab|Enter|Left|Right|Up|Down|Home|End)"))) sendKeys(values[0]) else toast("组合键格式无效") }
@@ -943,23 +1029,28 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val text = if (mode == "terminal") terminal?.plainText().orEmpty() else conversation.entries.values.joinToString("\n\n") { it.optString("text") }
         showText("搜索 / 复制", text)
     }
-    private fun manageAgent() {
-        val captured = current()?.let { WorkspaceBinding.fromAgent(relay, it) } ?: return
-        AlertDialog.Builder(context).setTitle("管理 ${selected?.let(::name)}").setItems(arrayOf("重命名", "停止 Agent", "重启 Agent", "清空会话", "复制最新回复", "Git 状态", "活动记录", "朗读最新回复", "移动标签顺序")) { _, i ->
-            when (i) {
-                0 -> selected?.let { renameAgent(relay, JSONObject(it.toString())) }
-                1, 2, 3 -> AlertDialog.Builder(context).setMessage("确认${arrayOf("", "停止", "重启", "清空")[i]}这个 Agent？").setPositiveButton("确认") { _, _ ->
-                    if (!active || current()?.let { WorkspaceBinding.fromAgent(relay, it) } != captured) toast("目标终端已变化，请重新打开管理菜单")
-                    else mutate(arrayOf("", "agent_stop", "agent_restart", "agent_clear")[i])
-                }.setNegativeButton("取消", null).show()
-                4 -> request("copy_agent_response") { data, error -> if (error != null) toast(error) else copy(data?.optString("text").orEmpty()) }
-                5 -> gitStatus()
-                6 -> activity(relay)
-                7 -> request("copy_agent_response") { data, error -> if (error != null) toast(error) else speak(data?.optString("text").orEmpty()) }
-                8 -> form("移动标签", listOf("目标序号（从 0 起）" to "0")) { values -> values[0].toIntOrNull()?.let { mutate("tab_reorder", JSONObject().put("insert_index", it)) } }
+    private fun confirmAgentAction(id: String, captured: JSONObject, verb: String, actionType: String) {
+        val label = name(captured)
+        AlertDialog.Builder(context).setTitle("${verb} $label").setMessage("确认${verb}这个 Agent？").setPositiveButton("确认") { _, _ ->
+            val live = liveTerminalAgent(id, captured)
+            if (live == null || !managementReady(id) || !PrimarySessionBinding.operationWritable(live, actionType)) {
+                toast("请检查连接和控制者权限；目标终端可能已关闭")
+                return@setPositiveButton
             }
-        }.show()
+            val command = AgentProtocol.command(id, live, actionType)
+            FileReadScope.apply(command, unrestrictedFiles(id))
+            engine.request(id, command, 25000) { _, error ->
+                if (error != null) toast(error) else {
+                    toast("已${verb} $label")
+                    engine.send(id, JSONObject().put("type", "refresh_agents"))
+                    if (active && selected?.optString("pane_id") == live.optString("pane_id")) {
+                        if (mode == "terminal") readPane() else loadHistory()
+                    }
+                }
+            }
+        }.setNegativeButton("取消", null).show()
     }
+    private fun manageAgent() { conversationOptions() }
     private fun gitStatus() { request("workspace_git_status") { data, error ->
         if (error != null) { toast(error); return@request }; val files = data?.optJSONArray("files") ?: JSONArray()
         AlertDialog.Builder(context).setTitle("Git · ${data?.optString("branch")}").setItems((0 until files.length()).map { files.getJSONObject(it).optString("status") + " " + files.getJSONObject(it).optString("path") }.toTypedArray()) { _, i -> val path = files.getJSONObject(i).getString("path"); request("workspace_git_diff", JSONObject().put("path", path)) { diff, e -> if (e != null) toast(e) else showText(path, diff?.optString("diff").orEmpty()) } }.show()
@@ -1017,13 +1108,16 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         if (configs[id]?.optJSONArray("capabilities")?.let { list -> (0 until list.length()).any { list.optString(it) == "agent_model_settings_v1" } } != true) { toast("请先更新电脑 Relay，当前版本未提供模型设置接口"); return }
         val key = "delivery:" + WorkspaceBinding.fromAgent(id, captured).storageKey()
         AgentManagementDialogs.settings(context, role(id) == "controller", { done ->
-            val agent = exactAgent(id, captured)
-            if (agent == null || id !in online) done(null, "Agent 已断开或会话已变化")
+            val agent = liveTerminalAgent(id, captured) ?: exactAgent(id, captured)
+            if (agent == null || id !in online) done(null, "Agent 已断开或终端已关闭")
             else engine.request(id, AgentProtocol.command(id, agent, "get_agent_settings"), 20000) { data, error ->
                 if (error == null && data?.optBoolean("available") == true && vault.read(key) == "unconfirmed:set_agent_settings" && key !in pendingMutations) { vault.remove(key); updateSendState() }
                 done(data, error)
             }
-        }, { payload, done -> managedWrite(id, captured, "set_agent_settings", payload, done) })
+        }, { payload, done ->
+            val live = liveTerminalAgent(id, captured) ?: captured
+            managedWrite(id, live, "set_agent_settings", payload, done)
+        })
     }
     private fun workspaceMetadata(id: String, workspaceId: String, server: String): JSONObject? {
         val rows = workspaces[id] ?: return null
@@ -1036,21 +1130,18 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val profiles = configs[id]?.optJSONArray("agent_profiles") ?: JSONArray()
         if (profiles.length() == 0) { toast("此电脑尚未提供 Agent 配置"); return }
         val key = "launch:$id:$server:$workspaceId"
-        if (vault.read(key) != null) {
-            AlertDialog.Builder(context).setTitle("先核对上次创建结果").setMessage("上次在此工作空间创建 Agent 的结果未确认。请先查看列表，避免重复创建。")
-                .setPositiveButton("已核对，清除待确认状态") { _, _ -> if (key !in pendingMutations) vault.remove(key) else toast("请求仍在处理中") }.setNegativeButton("返回", null).show(); return
-        }
+        if (key in pendingMutations) { toast("正在此工作空间创建 Agent，请稍候"); return }
+        vault.remove(key)
         val launchDefaults = configs[id]?.optJSONObject("agent_launch_defaults")?.let { JSONObject(it.toString()) }
         AgentManagementDialogs.launch(context, ws, profiles, AgentLaunchArguments.supported(configs[id]), launchDefaults) { payload, done ->
             val current = workspaceMetadata(id, workspaceId, server)
-            if (!managementReady(id) || current == null || current.optString("cwd") != ws.optString("cwd") || key in pendingMutations || vault.read(key) != null) done(null, "工作空间或连接已变化，请刷新后再创建")
+            if (!managementReady(id) || current == null || current.optString("cwd") != ws.optString("cwd") || key in pendingMutations) done(null, "工作空间或连接已变化，请刷新后再创建")
             else if (AgentLaunchArguments.defaultArgs(launchDefaults, payload.optString("profile_id")) != AgentLaunchArguments.defaultArgs(configs[id]?.optJSONObject("agent_launch_defaults"), payload.optString("profile_id"))) done(null, "电脑端默认启动参数已变化，请关闭后重新创建")
             else if (payload.has("agent_args") && !AgentLaunchArguments.supported(configs[id])) done(null, "此电脑 Relay 的启动参数能力已变化，请升级并刷新后重试")
             else {
-                vault.write(key, "unconfirmed"); pendingMutations += key
+                pendingMutations += key
                 engine.request(id, payload, 75000) { data, error ->
                     pendingMutations -= key
-                    if (!AgentManagement.unknown(data, error)) vault.remove(key)
                     done(data, error); engine.send(id, JSONObject().put("type", "refresh_agents"))
                     if (error == null && !AgentManagement.unknown(data, null)) toast("Agent 已创建在 ${ws.optString("label")}")
                 }
@@ -1061,7 +1152,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val rows = workspaces[id] ?: JSONArray()
         val choices = (0 until rows.length()).map { rows.getJSONObject(it) }.filter { AgentPresentation.server(it) == "primary" }
         if (choices.isEmpty()) { toast("没有可用工作空间，请先刷新或在电脑管理中创建工作空间"); return@chooseRelay }
-        AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} [${it.optString("workspace_id")}] · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> launchInWorkspace(id, choices[index].getString("workspace_id")) }.show()
+        if (choices.size == 1) { launchInWorkspace(id, choices[0].getString("workspace_id")); return@chooseRelay }
+        AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> launchInWorkspace(id, choices[index].getString("workspace_id")) }.show()
     } }
     private fun createTerminalInWorkspace(id: String, workspaceId: String, server: String = "primary") {
         if (!managementReady(id)) { toast("新建终端需要已连接、已同步的控制者设备"); return }
@@ -1069,19 +1161,16 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val ws = workspaceMetadata(id, workspaceId, server)
         if (ws == null || server != "primary" || ws.optString("cwd").isBlank()) { toast("工作空间身份或目录不可用，请先刷新"); return }
         val key = "terminal_create:$id:$server:$workspaceId"
-        if (vault.read(key) != null) {
-            AlertDialog.Builder(context).setTitle("先核对上次创建结果").setMessage("上次在此工作空间新建终端的结果未确认。请先查看列表，避免重复创建。")
-                .setPositiveButton("已核对，清除待确认状态") { _, _ -> if (key !in pendingMutations) vault.remove(key) else toast("请求仍在处理中") }.setNegativeButton("返回", null).show(); return
-        }
+        if (key in pendingMutations) { toast("正在此工作空间创建终端，请稍候"); return }
+        vault.remove(key)
         AgentManagementDialogs.createTerminal(context, ws) { payload, done ->
             val current = workspaceMetadata(id, workspaceId, server)
-            if (!managementReady(id) || current == null || current.optString("cwd") != ws.optString("cwd") || key in pendingMutations || vault.read(key) != null) done(null, "工作空间或连接已变化，请刷新后再创建")
+            if (!managementReady(id) || current == null || current.optString("cwd") != ws.optString("cwd") || key in pendingMutations) done(null, "工作空间或连接已变化，请刷新后再创建")
             else if (!capability(id, "terminal_create_v1")) done(null, "请先升级此电脑上的 Relay 后再新建终端")
             else {
-                vault.write(key, "unconfirmed"); pendingMutations += key
+                pendingMutations += key
                 engine.request(id, payload, 40000) { data, error ->
                     pendingMutations -= key
-                    if (!AgentManagement.unknown(data, error)) vault.remove(key)
                     done(data, error); engine.send(id, JSONObject().put("type", "refresh_agents"))
                     if (error == null && !AgentManagement.unknown(data, null)) {
                         val paneId = data?.optString("pane_id").orEmpty()
@@ -1105,9 +1194,15 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val rows = workspaces[id] ?: JSONArray()
         val choices = (0 until rows.length()).map { rows.getJSONObject(it) }.filter { AgentPresentation.server(it) == "primary" }
         if (choices.isEmpty()) { toast("没有可用工作空间，请先刷新或在电脑管理中创建工作空间"); return@chooseRelay }
-        AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} [${it.optString("workspace_id")}] · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> createTerminalInWorkspace(id, choices[index].getString("workspace_id")) }.show()
+        if (choices.size == 1) { createTerminalInWorkspace(id, choices[0].getString("workspace_id")); return@chooseRelay }
+        AlertDialog.Builder(context).setTitle("选择目标工作空间").setItems(choices.map { "${it.optString("label")} · ${it.optString("cwd")}" }.toTypedArray()) { _, index -> createTerminalInWorkspace(id, choices[index].getString("workspace_id")) }.show()
     } }
-    private fun chooseRelay(action: (String) -> Unit) { val list = engine.snapshot().optJSONArray("relays") ?: JSONArray(); AlertDialog.Builder(context).setTitle("选择电脑").setItems((0 until list.length()).map { list.getJSONObject(it).optString("label") }.toTypedArray()) { _, i -> action(list.getJSONObject(i).getString("id")) }.show() }
+    private fun chooseRelay(action: (String) -> Unit) {
+        val list = engine.snapshot().optJSONArray("relays") ?: JSONArray()
+        if (list.length() == 0) { toast("请先在「设备」页添加电脑"); return }
+        if (list.length() == 1) { action(list.getJSONObject(0).getString("id")); return }
+        AlertDialog.Builder(context).setTitle("选择电脑").setItems((0 until list.length()).map { list.getJSONObject(it).optString("label") }.toTypedArray()) { _, i -> action(list.getJSONObject(i).getString("id")) }.show()
+    }
     fun manageRelay(id: String) {
         AlertDialog.Builder(context).setTitle(relayName(id)).setItems(arrayOf("已配对设备", "邀请新设备", "工作区 / Worktree", "创建工作区", "活动记录", "Pi 集成", "检查 relay 更新", "版本与能力")) { _, i -> when (i) {
             0 -> devices(id)
@@ -1116,10 +1211,33 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             3 -> form("创建工作区", listOf("绝对路径" to "", "名称" to "")) { relayCommand(id, "workspace_create", JSONObject().put("cwd", it[0]).put("label", it[1])) }
             4 -> activity(id)
             5 -> engine.request(id, JSONObject().put("type", "get_pi_integration")) { state, error ->
-                if (error != null) toast(error) else AlertDialog.Builder(context).setTitle("Pi 集成").setMessage(state?.toString(2)).setPositiveButton("开启") { _, _ -> relayCommand(id, "set_pi_integration", JSONObject().put("instance", state?.optString("instance")).put("enabled", true), show = true) }.setNeutralButton("关闭") { _, _ -> relayCommand(id, "set_pi_integration", JSONObject().put("instance", state?.optString("instance")).put("enabled", false), show = true) }.setNegativeButton("返回", null).show()
+                if (error != null) toast(error) else {
+                    val summary = buildString {
+                        append("状态：").append(if (state?.optBoolean("enabled") == true) "已开启" else "未开启")
+                        state?.optString("instance")?.takeIf { it.isNotBlank() }?.let { append("\n实例：").append(it) }
+                        state?.optString("status")?.takeIf { it.isNotBlank() }?.let { append("\n详情：").append(it) }
+                    }
+                    AlertDialog.Builder(context).setTitle("Pi 集成").setMessage(summary)
+                        .setPositiveButton("开启") { _, _ -> relayCommand(id, "set_pi_integration", JSONObject().put("instance", state?.optString("instance")).put("enabled", true)) }
+                        .setNeutralButton("关闭") { _, _ -> relayCommand(id, "set_pi_integration", JSONObject().put("instance", state?.optString("instance")).put("enabled", false)) }
+                        .setNegativeButton("返回", null).show()
+                }
             }
             6 -> relayCommand(id, "check_update", show = true)
-            7 -> showText("版本与能力", configs[id]?.toString(2) ?: "尚未连接")
+            7 -> {
+                val cfg = configs[id]
+                val info = if (cfg == null) "尚未连接" else buildString {
+                    append("Relay 版本：").append(cfg.optString("relay_version").ifBlank { "未知" })
+                    append("\n协议版本：v").append(cfg.optInt("protocol", 0))
+                    append("\n设备角色：").append(role(id))
+                    val caps = cfg.optJSONArray("capabilities")
+                    if (caps != null && caps.length() > 0) {
+                        append("\n支持能力（").append(caps.length()).append("）：")
+                        append((0 until caps.length()).joinToString("、") { caps.optString(it) })
+                    }
+                }
+                showText("版本与能力", info)
+            }
         } }.show()
     }
     private fun relayCommand(id: String, type: String, payload: JSONObject = JSONObject(), show: Boolean = false) {
@@ -1201,13 +1319,16 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             }
         }
     }
+    private fun sameLiveTerminal(a: WorkspaceBinding?, b: WorkspaceBinding?): Boolean =
+        a != null && b != null && a.target.relay == b.target.relay && a.target.server == b.target.server &&
+            a.target.pane == b.target.pane && a.target.terminal.isNotBlank() && a.target.terminal == b.target.terminal
     private fun uploadFiles(files: List<Triple<String, String, ByteArray>>, target: WorkspaceBinding) {
         val descriptors = JSONArray(files.map { JSONObject().put("name", it.first).put("media_type", it.second).put("bytes", it.third.size) })
         request("upload_begin", JSONObject().put("files", descriptors)) { begin, error ->
             if (error != null || begin == null) { finishUpload(error ?: "上传失败"); return@request }
             uploadId = begin.optString("upload_id"); val chunkSize = begin.optInt("chunk_bytes", 262144).coerceIn(1, 262144)
             val hashes = JSONArray(); fun nextFile(index: Int) {
-                if (target != selected?.let { WorkspaceBinding.fromAgent(relay, it) } || !active) { engine.send(target.target.relay, JSONObject().put("type", "upload_cancel").put("protocol", 3).put("target", target.target.json()).put("upload_id", uploadId)); finishUpload("Agent 已切换，上传已取消"); return }
+                if (!sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) }) || !active) { engine.send(target.target.relay, JSONObject().put("type", "upload_cancel").put("protocol", 3).put("target", target.target.json()).put("upload_id", uploadId)); finishUpload("Agent 已切换，上传已取消"); return }
                 if (index == files.size) {
                     request("upload_finish", JSONObject().put("upload_id", uploadId).put("files", hashes)) { result, e ->
                         if (e == null) { val refs = result?.optJSONArray("attachments") ?: JSONArray(); for (i in 0 until refs.length()) { val ref = refs.getJSONObject(i); files.getOrNull(i)?.let { file -> if (ref.optString("name").isBlank()) ref.put("name", file.first); ref.put("bytes", file.third.size) }; attachments.put(ref) } }
@@ -1221,7 +1342,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                     composerPanel?.uploadStatus("上传 ${file.first} · ${offset * 100L / file.third.size}%")
                     request("upload_chunk", JSONObject().put("upload_id", uploadId).put("file_index", index).put("sequence", sequence).put("data", Base64.getEncoder().encodeToString(part)).put("sha256", sha(part))) { result, e ->
                         if (e != null || result?.optInt("next_sequence") != sequence + 1) { finishUpload(e ?: "上传块确认异常"); return@request }
-                        if (target != selected?.let { WorkspaceBinding.fromAgent(relay, it) } || !active) nextFile(index) else chunk(offset + part.size, sequence + 1)
+                        if (!sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) }) || !active) nextFile(index) else chunk(offset + part.size, sequence + 1)
                     }
                 }; chunk(0, 0)
             }; nextFile(0)

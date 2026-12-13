@@ -47,7 +47,7 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
     private val fileActions = LinearLayout(context).apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
     private val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val body = FrameLayout(context)
-    private val dialog = object : Dialog(context, R.style.Theme_HerdrPocket) {
+    private val dialog = object : Dialog(context, PocketAppearance.current.style) {
         @Suppress("OVERRIDE_DEPRECATION")
         override fun onBackPressed() { goBack() }
     }
@@ -74,7 +74,22 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
     fun open(ref: ReviewReference) {
         if (closed || !current()) return
         if (!dialog.isShowing) {
-            dialog.show(); dialog.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false); it.setLayout(-1, -1); it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN) }
+            dialog.show()
+            dialog.window?.let {
+                WindowCompat.setDecorFitsSystemWindows(it, false)
+                it.setLayout(-1, -1)
+                it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    it.attributes = it.attributes.apply {
+                        layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        } else {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                }
+            }
+            ViewCompat.requestApplyInsets(root)
         }
         navigate(ref, false)
     }

@@ -78,7 +78,7 @@ func (f *fileBrowser) closePDF() {
 
 func filesFor(chat *conversation) *fileBrowser {
 	f := chat.files
-	if f == nil || f.agent.Target != chat.agent.Target || f.agent.Cwd != chat.agent.Cwd {
+	if f == nil || f.agent.TerminalIdentity() != chat.agent.TerminalIdentity() || f.agent.Cwd != chat.agent.Cwd {
 		if f != nil {
 			f.closePDF()
 			if f.cancel != nil {
@@ -90,6 +90,8 @@ func filesFor(chat *conversation) *fileBrowser {
 		}
 		f = &fileBrowser{agent: chat.agent, md: &markdown.Options{}}
 		chat.files = f
+	} else {
+		f.agent = chat.agent
 	}
 	return f
 }
@@ -103,7 +105,9 @@ func (a *application) ensureFiles(m *machine, chat *conversation) {
 	}
 }
 func (a *application) fileRequestCurrent(m *machine, chat *conversation, f *fileBrowser, epoch, operation uint64) bool {
-	return m.epoch == epoch && m.fileEpoch == f.fileEpoch && m.filesystemRead == f.filesystem && chat.files == f && f.operation == operation && slices.ContainsFunc(m.agents, func(agent relay.Agent) bool { return agent.Target == f.agent.Target && agent.Cwd == f.agent.Cwd })
+	return m.epoch == epoch && m.fileEpoch == f.fileEpoch && m.filesystemRead == f.filesystem && chat.files == f && f.operation == operation && slices.ContainsFunc(m.agents, func(agent relay.Agent) bool {
+		return agent.TerminalIdentity() == f.agent.TerminalIdentity() && agent.Cwd == f.agent.Cwd
+	})
 }
 func (a *application) loadDirectory(m *machine, chat *conversation, p string, more bool) {
 	f := filesFor(chat)
@@ -343,22 +347,24 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 		panel.Width(380)
 	}
 	panel.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			title := "工作区文件"
 			if m.filesystemRead {
 				title = "电脑文件 · 只读"
 			}
-			ui.Text(c, title).Bold().Grow(1)
-			expandLabel := "展开预览"
-			if f.expanded {
-				expandLabel = "收窄预览"
-			}
-			if ui.Button(c, expandLabel).Clicked() {
-				f.expanded = !f.expanded
-			}
-			if ui.Button(c, "收起").Clicked() {
-				a.files = false
-			}
+			ui.Text(c, title).Bold().FontSize(14).Grow(1)
+			ui.Toolbar(c, func() {
+				expandLabel := "展开"
+				if f.expanded {
+					expandLabel = "收窄"
+				}
+				if ui.Button(c, expandLabel).FontSize(12).Clicked() {
+					f.expanded = !f.expanded
+				}
+				if ui.Button(c, "收起").FontSize(12).Clicked() {
+					a.files = false
+				}
+			}).Label("文件面板操作")
 		})
 		if m.capabilities["filesystem_read_opt_in_v1"] && ui.Button(c, "访问范围").Disabled(m.session == nil).Clicked() {
 			a.openFileAccess(m)
@@ -422,20 +428,22 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 		} else {
 			directory := displayRemotePath(chat.agent.Cwd, f.path, m.filesystemRead)
 			ui.Text(c, directory).FontSize(11).TextColor(t.TextMuted).Selectable()
-			ui.Row(c).Gap(6).Children(func() {
-				if m.filesystemRead && ui.Button(c, "工作区").Clicked() {
-					a.loadDirectory(m, chat, fileHome(m, chat.agent), false)
-				}
-				if ui.Button(c, "根目录").Disabled(f.path == "").Clicked() {
-					a.loadDirectory(m, chat, "", false)
-				}
-				if ui.Button(c, "上一级").Disabled(f.path == "").Clicked() {
-					a.loadDirectory(m, chat, relay.ParentDirectory(f.path), false)
-				}
-				ui.Spacer(c)
-				if ui.Button(c, "刷新文件").Disabled(f.loading).Clicked() {
-					a.loadDirectory(m, chat, f.path, false)
-				}
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Toolbar(c, func() {
+					if m.filesystemRead && ui.Button(c, "工作区").Clicked() {
+						a.loadDirectory(m, chat, fileHome(m, chat.agent), false)
+					}
+					if ui.Button(c, "根目录").Disabled(f.path == "").Clicked() {
+						a.loadDirectory(m, chat, "", false)
+					}
+					if ui.Button(c, "上一级").Disabled(f.path == "").Clicked() {
+						a.loadDirectory(m, chat, relay.ParentDirectory(f.path), false)
+					}
+					ui.Spacer(c)
+					if ui.Button(c, "刷新文件").Disabled(f.loading).Clicked() {
+						a.loadDirectory(m, chat, f.path, false)
+					}
+				}).FillWidth().Label("文件目录导航")
 			})
 			if f.path != "" {
 				ui.Text(c, f.path).FontSize(12).Selectable()
@@ -474,17 +482,17 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 			ui.List(c.Key("directory:"+m.config.ID+chat.agent.Identity()+f.path), &f.list, len(entries), func(i int) {
 				e := entries[i]
 				ec := c.Key(e.Path)
-				button := ui.Button(ec, "").Label(e.Name).FillWidth().Padding(9, 4).BorderWidth(0).Background(t.Background).Justify(ui.Start)
+				button := ui.Button(ec, "").Label(e.Name).FillWidth().Padding(7, 8).Radius(7).BorderWidth(0).Background(t.Background).Justify(ui.Start)
 				button.Children(func() {
 					ui.Row(ec).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						mark := "·"
 						if e.Kind == "directory" {
-							mark = "▸"
+							ui.Icon(ec, iconFolder).Size(15, 15).TextColor(t.Accent)
+						} else {
+							ui.Icon(ec, iconFile).Size(14, 14).TextColor(t.TextMuted)
 						}
-						ui.Text(ec, mark).TextColor(t.Accent)
-						ui.Text(ec, e.Name).FontSize(12).Grow(1)
+						ui.Text(ec, e.Name).FontSize(13).Grow(1)
 						if e.Kind == "file" {
-							ui.Text(ec, fileSize(e.Size)).FontSize(10).TextColor(t.TextMuted)
+							ui.Text(ec, fileSize(e.Size)).FontSize(11).TextColor(t.TextMuted)
 						}
 					})
 				})

@@ -24,17 +24,17 @@ class NativeToolGroup(
     private val expansionKeys = group.tools.map { "tools:" + it.key }.toSet()
     init {
         orientation = VERTICAL
-        background = AgentStyle.shape(context, AgentStyle.panel, 10)
+        background = AgentStyle.shape(context, AgentStyle.panel, 12, AgentStyle.border)
         val tools = JSONArray(group.tools.map { it.value })
         val summary = ConversationPresentation.toolSummary(tools)
         outer.apply {
-            setPadding(dp(12), dp(9), dp(12), dp(9)); minimumHeight = dp(48)
-            background = AgentStyle.ripple(context, AgentStyle.panel, 12)
+            setPadding(dp(12), dp(8), dp(12), dp(8)); minimumHeight = dp(44)
+            background = AgentStyle.ripple(context, android.graphics.Color.TRANSPARENT, 12)
             contentDescription = "工具组：$summary，展开或收起全部工具"
             isFocusable = true; AgentStyle.actionSemantics(this)
         }
         outer.addView(title)
-        outer.addView(text(ConversationTimeline.overview(group), 12, AgentStyle.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(17), dp(3), 0, 0) })
+        outer.addView(text(ConversationTimeline.overview(group), 12, AgentStyle.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), 0, 0) })
         addView(outer, LayoutParams(-1, -2)); addView(details, LayoutParams(-1, -2))
         fun update() {
             val expanded = expansionKeys.any { it in expandedGroups }
@@ -54,11 +54,11 @@ class NativeToolGroup(
     }
     private fun addTool(item: ConversationTimeline.Tool) {
         val tool = item.value
-        val card = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(10), 0, dp(10), dp(6)) }
+        val card = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(8), 0, dp(8), dp(6)) }
         val header = LinearLayout(context).apply {
-            orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48)
-            setPadding(dp(10), dp(8), dp(10), dp(8)); isFocusable = true; AgentStyle.actionSemantics(this)
-            background = AgentStyle.ripple(context, AgentStyle.raised, 8)
+            orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(44)
+            setPadding(dp(10), dp(7), dp(10), dp(7)); isFocusable = true; AgentStyle.actionSemantics(this)
+            background = AgentStyle.ripple(context, AgentStyle.background, 9, AgentStyle.border)
             contentDescription = "工具：${tool.optString("name")}，展开或收起参数和输出"
         }
         val name = text("", 13, AgentStyle.ink); header.addView(name)

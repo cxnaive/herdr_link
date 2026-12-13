@@ -1297,8 +1297,8 @@ func TestInvalidLeaseArguments(t *testing.T) {
 		columns, rows int
 		want          error
 	}{
-		{39, 0, ErrInvalidColumns}, {241, 0, ErrInvalidColumns},
-		{80, 9, ErrInvalidRows}, {80, 121, ErrInvalidRows},
+		{39, 0, ErrInvalidColumns}, {513, 0, ErrInvalidColumns},
+		{80, 9, ErrInvalidRows}, {80, 257, ErrInvalidRows},
 	} {
 		if _, _, err := f.m.Acquire(context.Background(), "client-a", "pane-1", test.columns, test.rows); !errors.Is(err, test.want) {
 			t.Fatalf("Acquire(%d, %d) = %v, want %v", test.columns, test.rows, err, test.want)

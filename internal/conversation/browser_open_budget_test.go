@@ -93,11 +93,12 @@ func TestRecentOpeningWorkBudget(t *testing.T) {
 		return result
 	}
 	before := measure("before-16MiB-200", maxConversationBytes, 200)
-	after := measure("after-256KiB-24", DefaultBrowserOptions().RecentBytes, 24)
-	if after.ColdBytes > 2*256*1024+64*1024+1 || after.WarmBytes > 256*1024+64*1024 {
+	recent := DefaultBrowserOptions().RecentBytes
+	after := measure("after-recent-24", recent, 24)
+	if after.ColdBytes > 2*recent+128*1024+1 || after.WarmBytes > recent+128*1024 {
 		t.Fatalf("opening exceeded acquisition budget: %#v", after)
 	}
-	if after.ColdBytes*20 >= before.ColdBytes || after.ColdParsed*20 >= before.ColdParsed || after.WarmParsed != 0 || after.ResponseBytes*5 >= before.ResponseBytes {
+	if after.ColdBytes*10 >= before.ColdBytes || after.ColdParsed*10 >= before.ColdParsed || after.WarmParsed != 0 || after.ResponseBytes*5 >= before.ResponseBytes {
 		t.Fatalf("work not reduced: before=%#v after=%#v", before, after)
 	}
 }

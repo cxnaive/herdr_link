@@ -54,7 +54,7 @@ func (r *runPresentation) display(agent relay.Agent, online, expects bool, now t
 			}
 			return "正在确认状态…", "", true
 		}
-		return statusLabel(agent.Status), "用时暂不可用", agent.Status == "working"
+		return statusLabel(agent.Status), "", agent.Status == "working"
 	}
 	if s.Source == "unverified_primary" {
 		return "主会话待确认", "", false
@@ -79,7 +79,7 @@ func (r *runPresentation) display(agent relay.Agent, online, expects bool, now t
 		}
 		timer = prefix + formatDuration(ms)
 	} else {
-		timer = "用时暂不可用"
+		timer = ""
 	}
 	return
 }

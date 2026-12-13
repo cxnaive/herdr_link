@@ -128,7 +128,7 @@ func TestKimiMalformedAndUnsupportedDerivatives(t *testing.T) {
 		"malformed":             header + "{broken}\n",
 		"invalid utf8":          header + "{\"type\":\"x\",\"text\":\"\xff\"}\n",
 		"oversized":             header + `{"type":"context.append_message","message":{"role":"user","content":"` + strings.Repeat("x", maxKimiRecord) + `"}}` + "\n",
-		"deep":                  header + strings.Repeat("[", 33) + "0" + strings.Repeat("]", 33) + "\n",
+		"deep":                  header + strings.Repeat("[", 129) + "0" + strings.Repeat("]", 129) + "\n",
 		"unknown structural":    header + "{\"type\":\"context.replace\"}\n",
 		"unknown loop event":    header + "{\"type\":\"context.append_loop_event\",\"event\":{\"type\":\"step.rewind\"}}\n",
 		"unknown agent record":  header + "{\"type\":\"agent.rewound\"}\n",

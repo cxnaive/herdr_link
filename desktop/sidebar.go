@@ -94,18 +94,21 @@ func (a *application) toggleGroup(key string) {
 		}
 	}
 }
-func disclosure(c *ui.Context, label string, collapsed bool, count int) bool {
-	mark := "▾"
+func disclosure(c *ui.Context, label string, collapsed bool, count int, icon *ui.SVG) bool {
+	chev := iconChevronDown
 	if collapsed {
-		mark = "▸"
+		chev = iconChevronRight
 	}
-	b := ui.Button(c, "").Label(label).FillWidth().BorderWidth(0).Background(c.Theme().Surface).Padding(7, 4).Justify(ui.Start)
+	b := ui.Button(c, "").Label(label).FillWidth().BorderWidth(0).Background(ui.Transparent).Radius(7).Padding(5, 6).Justify(ui.Start)
 	b.Children(func() {
-		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, mark).FontSize(12).TextColor(c.Theme().TextMuted)
-			ui.Text(c, label).Bold().FontSize(12).Grow(1)
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, chev).Size(12, 12).TextColor(c.Theme().TextMuted)
+			if icon != nil {
+				ui.Icon(c, icon).Size(13, 13).TextColor(c.Theme().TextMuted)
+			}
+			ui.Text(c, label).Bold().FontSize(12).TextColor(c.Theme().Text).Grow(1)
 			if count >= 0 {
-				ui.Text(c, fmtCount(count)).FontSize(10).TextColor(c.Theme().TextMuted)
+				ui.Text(c, fmtCount(count)).FontSize(11).TextColor(c.Theme().TextMuted)
 			}
 		})
 	})
@@ -114,14 +117,14 @@ func disclosure(c *ui.Context, label string, collapsed bool, count int) bool {
 func fmtCount(n int) string { b, _ := json.Marshal(n); return string(b) }
 func (a *application) sidebarView(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Surface).Padding(14, 12).Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Image(c, brandIcon).Size(24, 24).Margin(0, 7, 0, 0)
-			ui.Text(c, "Herdr Desktop").Bold().Grow(1)
+	ui.Column(c).Fill().Background(t.Surface).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Padding(12, 10, 10, 10).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Padding(2, 4).Gap(8).Children(func() {
+			ui.Image(c, brandIcon).Size(22, 22)
+			ui.Text(c, "Herdr Link").Bold().FontSize(14).Grow(1)
 		})
-		ui.TextInput(c, &a.query).Placeholder("搜索电脑、项目、Agent").Label("搜索 Agent")
+		ui.TextInput(c, &a.query).Placeholder("搜索电脑、项目、Agent…").Label("搜索 Agent").Background(t.Background).Radius(8)
 		query := strings.ToLower(strings.TrimSpace(a.query))
-		ui.Scroll(c).Grow(1).Gap(12).Children(func() {
+		ui.Scroll(c).Grow(1).Gap(10).Children(func() {
 			for _, m := range a.machines {
 				activity := relay.CountAgentActivity(m.agents)
 				groups := machineGroups(m)
@@ -145,51 +148,67 @@ func (a *application) sidebarView(c *ui.Context) {
 				mc := c.Key("machine:" + m.config.ID)
 				key := groupKey("computer", m.config.ID)
 				collapsed := a.collapsed[key] && query == ""
-				ui.Column(mc).Gap(3).Children(func() {
-					if disclosure(mc, m.config.Name, collapsed, activity.Agents) && query == "" {
-						a.toggleGroup(key)
-						collapsed = a.collapsed[key]
-					}
-					ui.Row(mc).Padding(0, 4, 0, 19).AlignItems(ui.Center).Children(func() {
-						if strings.Contains(m.status, "正在") {
-							ui.Spinner(mc).Size(12, 12)
-						}
-						ui.Text(mc, m.status).FontSize(10).TextColor(t.TextMuted).Grow(1)
-						ui.MenuButton(mc, "⋯", func(menu *ui.Menu) { a.computerMenu(menu, m) }).Label("管理电脑 "+m.config.Name).Padding(2, 6)
-						if !a.demo && m.session == nil && ui.Button(mc, "重连").FontSize(10).Clicked() {
-							a.connect(m)
-						}
+				ui.Column(mc).Gap(2).Children(func() {
+					ui.Row(mc).AlignItems(ui.Center).Gap(2).Children(func() {
+						ui.Column(mc).Grow(1).MinWidth(0).Children(func() {
+							if disclosure(mc, m.config.Name, collapsed, activity.Agents, iconLaptop) && query == "" {
+								a.toggleGroup(key)
+								collapsed = a.collapsed[key]
+							}
+						})
+						ui.Toolbar(mc, func() {
+							if !a.demo && m.session == nil && ui.Button(mc, "重连").FontSize(11).Clicked() {
+								a.connect(m)
+							}
+							menuBtn := ui.Button(mc, "").Label("管理电脑 "+m.config.Name).Padding(4, 5)
+							menuBtn.Children(func() { ui.Icon(mc, iconMore).Size(14, 14).TextColor(t.TextMuted) })
+							menuBtn.Menu(func(menu *ui.Menu) { a.computerMenu(menu, m) })
+						}).Label("电脑操作 " + m.config.Name)
 					})
+					if !a.demo && m.session == nil && m.status != "" {
+						ui.Row(mc).Padding(0, 6, 2, 22).Gap(6).AlignItems(ui.Center).Children(func() {
+							if strings.Contains(m.status, "正在") {
+								ui.Spinner(mc).Size(11, 11)
+							}
+							ui.Text(mc, m.status).FontSize(11).TextColor(t.TextMuted).Grow(1)
+						})
+					}
 					summary := activity.Summary(m.session != nil || a.demo, m.inventoryReady || a.demo)
 					if activity.Terminals > 0 {
 						summary += " · " + fmtCount(activity.Terminals) + " 个终端"
 					}
-					ui.Text(mc, summary).FontSize(11).TextColor(t.TextMuted).Wrap().Padding(0, 4, 0, 19)
+					ui.Text(mc, summary).FontSize(11).TextColor(t.TextMuted).Padding(0, 6, 2, 22)
 					if collapsed {
 						return
 					}
 					for _, g := range visible {
 						gc := mc.Key(g.key)
 						closed := a.collapsed[g.key] && query == ""
-						ui.Column(gc).Padding(2, 0, 0, 12).Gap(3).ContextMenu(func(menu *ui.Menu) {
+						ui.Column(gc).Padding(2, 0, 0, 10).Gap(2).ContextMenu(func(menu *ui.Menu) {
 							if g.workspace.ID != "" {
 								a.projectMenu(menu, m, g.workspace)
 							}
 						}).Children(func() {
-							ui.Row(gc).AlignItems(ui.Center).Children(func() {
-								ui.Column(gc).Grow(1).Children(func() {
-									if disclosure(gc, g.title, closed, len(g.agents)) && query == "" {
+							ui.Row(gc).AlignItems(ui.Center).Gap(2).Children(func() {
+								ui.Column(gc).Grow(1).MinWidth(0).Children(func() {
+									if disclosure(gc, g.title, closed, -1, iconFolder) && query == "" {
 										a.toggleGroup(g.key)
 										closed = a.collapsed[g.key]
 									}
 								})
 								if g.workspace.ID != "" {
-									if ui.Button(gc, ">_").Label("在 " + g.title + " 新建终端").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || !m.capabilities["terminal_create_v1"]).Clicked() {
-										a.openProject(m, g.workspace, "terminal_create")
-									}
-									if ui.Button(gc, "＋").Label("在 " + g.title + " 新建 Agent").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || len(m.profiles) == 0).Clicked() {
-										a.openLaunch(m, g.workspace)
-									}
+									ui.Toolbar(gc, func() {
+										termBtn := ui.Button(gc, "").Label("在 "+g.title+" 新建终端").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || !m.capabilities["terminal_create_v1"]).Padding(4, 5)
+										termBtn.Children(func() { ui.Icon(gc, iconTerminal).Size(13, 13).TextColor(t.TextMuted) })
+										if termBtn.Clicked() {
+											a.openProject(m, g.workspace, "terminal_create")
+										}
+										addBtn := ui.Button(gc, "").Label("在 "+g.title+" 新建 Agent").Disabled(!managementReady(m) || g.workspace.ServerSessionID != "primary" || len(m.profiles) == 0).Padding(4, 5)
+										addBtn.Children(func() { ui.Icon(gc, iconPlus).Size(13, 13).TextColor(t.TextMuted) })
+										if addBtn.Clicked() {
+											a.openLaunch(m, g.workspace)
+										}
+									}).Label("项目操作 " + g.title)
 								}
 							})
 							if closed {
@@ -198,15 +217,23 @@ func (a *application) sidebarView(c *ui.Context) {
 							for _, agent := range g.agents {
 								ac := gc.Key(agent.PaneID)
 								selected := a.selectedMachine == m.config.ID && a.selectedAgent == agent.PaneID
-								button := ui.Button(ac, "").Label(agent.Title()).Selected(selected).FillWidth().BorderWidth(0).Background(t.Surface).Padding(9, 12).Justify(ui.Start)
+								button := ui.Button(ac, "").Label(agent.Title()).Selected(selected).FillWidth().Radius(8).Padding(7, 9).Justify(ui.Start)
 								button.ContextMenu(func(menu *ui.Menu) { a.agentMenu(menu, m, agent) })
 								if selected {
-									button.Background(t.Background).TextColor(t.Accent)
+									button.Background(t.Background).BorderWidth(1).BorderColor(t.Border)
+								} else {
+									button.BorderWidth(0).Background(ui.Transparent)
 								}
 								button.Children(func() {
-									ui.Column(ac).FillWidth().Gap(3).Children(func() {
-										ui.Text(ac, agent.Title()).FontSize(13)
-										ui.Text(ac, agent.Provider()+" · "+statusLabel(agent.Status)).FontSize(10).TextColor(t.TextMuted)
+									ui.Row(ac).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+										ui.Icon(ac, iconDot).Size(8, 8).TextColor(statusColor(t, agent.Status))
+										ui.Column(ac).Grow(1).MinWidth(0).Gap(1).Children(func() {
+											title := ui.Text(ac, agent.Title()).FontSize(13).TextColor(t.Text)
+											if selected {
+												title.Bold()
+											}
+											ui.Text(ac, agent.Provider()+" · "+statusLabel(agent.Status)).FontSize(11).TextColor(t.TextMuted)
+										})
 									})
 								})
 								if button.Clicked() {
@@ -214,24 +241,41 @@ func (a *application) sidebarView(c *ui.Context) {
 								}
 							}
 							if len(g.agents) == 0 {
-								ui.Text(gc, "暂无 Agent").FontSize(11).TextColor(t.TextMuted).Padding(8, 16)
+								ui.Text(gc, "暂无 Agent").FontSize(11).TextColor(t.TextMuted).Padding(6, 14)
 							}
 						})
 					}
 					if len(groups) == 0 {
-						ui.Text(mc, "暂无项目").FontSize(11).TextColor(t.TextMuted).Padding(8, 19)
+						ui.Text(mc, "暂无项目").FontSize(11).TextColor(t.TextMuted).Padding(6, 18)
 					}
 				})
 			}
 		})
-		ui.Row(c).Gap(6).Children(func() {
-			if ui.Button(c, "＋ 添加电脑").Grow(1).Disabled(a.store == nil && !a.demo).Clicked() {
-				a.saveCurrentDraft()
-				a.pairing = true
-			}
-			if ui.Button(c, "外观").Clicked() {
-				a.appearanceOpen = true
-			}
+		ui.Row(c).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(8, 2, 0, 2).AlignItems(ui.Center).Children(func() {
+			ui.Toolbar(c, func() {
+				addBtn := ui.Button(c, "").Label("添加电脑").Disabled(a.store == nil && !a.demo).Padding(6, 8)
+				addBtn.Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconPlus).Size(14, 14).TextColor(t.TextMuted)
+						ui.Text(c, "添加电脑").FontSize(12).TextColor(t.Text)
+					})
+				})
+				if addBtn.Clicked() {
+					a.saveCurrentDraft()
+					a.pairing = true
+				}
+				ui.Spacer(c)
+				themeBtn := ui.Button(c, "").Label("外观").Padding(6, 8)
+				themeBtn.Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconPalette).Size(14, 14).TextColor(t.TextMuted)
+						ui.Text(c, "外观").FontSize(12).TextColor(t.TextMuted)
+					})
+				})
+				if themeBtn.Clicked() {
+					a.appearanceOpen = true
+				}
+			}).FillWidth().Label("侧栏底栏")
 		})
 	})
 }

@@ -28,9 +28,9 @@ import (
 
 const (
 	MinColumns = 40
-	MaxColumns = 240
+	MaxColumns = 512
 	MinRows    = 10
-	MaxRows    = 120
+	MaxRows    = 256
 	// LeaseTTL must ride out hidden-tab timer clamping: desktop Safari
 	// reports an occluded window as hidden and degrades its timers to a
 	// measured ~60-65s cadence within two minutes. Twice the measured clamp
@@ -62,8 +62,8 @@ const (
 var (
 	ErrUnavailable         = errors.New("Resize Session is unavailable on this relay")
 	ErrClosed              = errors.New("Resize Session is shutting down")
-	ErrInvalidColumns      = errors.New("Columns must be between 40 and 240")
-	ErrInvalidRows         = errors.New("Rows must be between 10 and 120")
+	ErrInvalidColumns      = errors.New("Columns must be between 40 and 512")
+	ErrInvalidRows         = errors.New("Rows must be between 10 and 256")
 	ErrInvalidLease        = errors.New("Pane and lease owner are required")
 	ErrLeaseOwnerGone      = errors.New("Pane size lease owner is disconnected")
 	ErrIdentityUnavailable = errors.New("Pane terminal identity is unavailable")
