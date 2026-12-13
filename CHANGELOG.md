@@ -5,7 +5,19 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-13
+
+### Added
+- Add a light-first **Porcelain (`晴瓷白`)** theme and matching light-backdrop H-Link app icon across Desktop and Android, alongside softer high-contrast dark palettes.
+- Add an inline one-tap unlock banner above the Android composer for unconfirmed deliveries, a header search shortcut in conversation/terminal views, and a direct `管理` action on computer cards in the Devices tab.
+
+### Changed
+- Redesign Desktop and Android interfaces for a cleaner, calmer workspace hierarchy: single-row desktop header with ghost toolbar actions and crisp SVG icons (removing double-chevron buttons), inline expandable tool-call preview rows, integrated rounded composer card, lighter porcelain-styled Android M3 cards/chips/bottom navigation, and flattened Android agent menus (direct rename, model/effort, restart, stop, clear, mute, and Git status; skipping redundant single-computer and single-workspace picker dialogs; continuous Codex model/effort tuning without forced manual refreshes).
+- Relax overly strict Relay and client operational thresholds: anchor read-only, workspace, run-state, diagnostics, and Android management operations on the live terminal identity instead of failing on `BindingEpoch`/`Generation` drift; raise Relay `RecentBytes` to 1 MiB, concurrent browser workers to 2, recent cache to 12, progressive tool truncation tiers, Hermes/OpenCode tool-output clamp to 1 MiB, Kimi JSON depth to 128, workspace image preview limit to 12 MiB, pane size bounds to 512×256, and Android recent-history/live limits to 12 MiB / 4000 / 8000; cache document download metadata/SHA-256 across chunks; remove mid-read directory abort on active-agent writes; remove permanent Android launch/terminal vault locks; allow read-only terminal scrollback while uncertain; normalize CRLF→LF on client sends; and stop Desktop from re-locking sends when post-send draft cleanup fails.
+
 ### Fixed
+- Fix Android landscape table viewing clipping the leftmost columns and header under the status bar / display cutout (and rightmost controls under the navigation bar) by making `RotatableViewport` respect safe-area insets and adding `displayCutout()` / cutout-mode handling across `FullscreenTableDialog`, `MainActivity`, `DocumentReviewer`, and `QrScannerActivity`.
+- Fix Android `DocumentReviewer` hardcoding dark styling in light themes.
 - Raise Relay's tool-input capture limit from 64 KiB (`maxEntryBytes/2`) to 1 MiB (`maxToolInputBytes`) and default conversation page response budget (`ResponseBytes`) from 256 KiB to 1 MiB, fix `boundBrowseEntry` to shrink multiple oversized tools cumulatively (reserving page envelope headroom and preserving valid UTF-8) instead of dropping tool cards, and shrink oversized tools before deleting them in `enforcePageBudget`.
 - Fix Antigravity (`agy`) history pagination across compacted conversations by scanning backward in bounded batches until a page of visible entries is filled and `has_more` is verified (preventing empty pages with a non-empty `next_cursor`), narrowing tool-result lookups to tool-bearing steps, and falling back to protobuf field `19.3` items when `19.2` is stripped on compacted user messages.
 - Allow Relay to read Kimi Code 2.9+ `wire.jsonl` journals containing non-structural runtime, telemetry, permission, plan-mode, and file-history records (such as `environment.set_binding`, `profile.bind`, `usage.record`, and `token_counting.*`) while continuing to fail closed on unknown `context.*`, `agent.*`, `human.*`, `branch.*`, and loop-event structural mutations.
