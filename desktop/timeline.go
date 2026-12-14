@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const chatContentWidth = 800
+const chatContentWidth = 1080
 const chatGutter = 24
 
 type timelineTool struct {

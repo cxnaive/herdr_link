@@ -355,7 +355,7 @@ func (a *application) projectView(c *ui.Context) {
 		case "worktree_open":
 			ui.Text(c, "打开："+d.path).FontSize(13)
 		case "worktree_list":
-			ui.Scroll(c).Height(320).Gap(8).Children(func() {
+			ui.Scroll(c).Height(a.modalBodyHeight(c, 320)).Gap(8).Children(func() {
 				for _, tree := range d.trees {
 					p := relay.Text(tree, "path")
 					if ui.Button(c, p).FillWidth().Disabled(!managementReady(m)).Clicked() {
@@ -374,7 +374,7 @@ func (a *application) projectView(c *ui.Context) {
 		if d.kind != "worktree_list" && ui.PrimaryButton(c, "确认操作").Disabled(d.busy || !local && (!managementReady(m) || a.operations[groupKey("project", m.config.ID, d.workspace.ID)] != "")).Clicked() {
 			a.submitProject(d)
 		}
-	}).Width(580)
+	}).Width(a.modalWidth(c, 580))
 	if !open {
 		a.projectDialog = nil
 	}

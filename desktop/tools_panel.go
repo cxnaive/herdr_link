@@ -80,7 +80,7 @@ func (a *application) toolsView(c *ui.Context) {
 		if p.kind == "commands" {
 			ui.TextInput(c, &p.query).Label("筛选指令").Placeholder("筛选指令")
 		}
-		ui.Scroll(c).Height(440).Gap(10).Children(func() {
+		ui.Scroll(c).Height(a.modalBodyHeight(c, 480)).Gap(10).Children(func() {
 			switch p.kind {
 			case "git":
 				if p.data["available"] == false {
@@ -144,7 +144,7 @@ func (a *application) toolsView(c *ui.Context) {
 		if p.text != "" && ui.Button(c, "复制内容").Clicked() {
 			mygo.Clipboard.WriteText(p.text)
 		}
-	}).Width(840).MaxWidth(1000)
+	}).Width(a.modalWidth(c, 840))
 	if !open {
 		a.toolsPanel = nil
 	}

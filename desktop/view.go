@@ -9,7 +9,68 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *application) adjustZoom(delta int) {
+	p := a.appearance
+	p.Zoom = p.zoomPercent() + delta
+	a.changeAppearance(p)
+}
+func (a *application) resetZoom() {
+	p := a.appearance
+	p.Zoom = 0
+	a.changeAppearance(p)
+}
+func (a *application) modalWidth(c *ui.Context, preferred float32) float32 {
+	winW, _ := c.Size()
+	if winW <= 0 {
+		return preferred
+	}
+	limit := winW - 48
+	if limit < 320 {
+		limit = 320
+	}
+	if preferred > limit {
+		return limit
+	}
+	return preferred
+}
+func (a *application) modalBodyHeight(c *ui.Context, preferred float32) float32 {
+	_, winH := c.Size()
+	if winH <= 0 {
+		return preferred
+	}
+	limit := winH - 220
+	if limit < 180 {
+		limit = 180
+	}
+	if preferred > limit {
+		return limit
+	}
+	return preferred
+}
+func (a *application) sidePanelWidth(c *ui.Context, maxW, minW, ratio float32) float32 {
+	winW, _ := c.Size()
+	if winW <= 0 {
+		return maxW
+	}
+	avail := winW - a.sidebar
+	if avail <= 0 {
+		return minW
+	}
+	w := avail * ratio
+	if w > maxW {
+		return maxW
+	}
+	if w < minW {
+		return minW
+	}
+	return w
+}
 func (a *application) view(c *ui.Context) {
+	c.SetZoom(a.appearance.zoomFactor())
+	c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, func() { a.adjustZoom(zoomStep) })
+	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.adjustZoom(zoomStep) })
+	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.adjustZoom(-zoomStep) })
+	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.resetZoom() })
 	theme := a.interfaceTheme(c.Theme())
 	c.SetTheme(theme)
 	ui.Column(c).Fill().Background(theme.Background).Children(func() {
@@ -19,7 +80,7 @@ func (a *application) view(c *ui.Context) {
 			} else {
 				a.workspaceView(c)
 			}
-		}).Grow(1)
+		}).SplitReset(260).Grow(1)
 		if a.status != "" {
 			ui.Text(c, a.status).FontSize(12).TextColor(theme.TextMuted).Padding(8, 16).FillWidth().Background(theme.Surface).Selectable()
 		}
@@ -104,7 +165,7 @@ func (a *application) workspaceView(c *ui.Context) {
 				} else {
 					ui.Icon(c, iconDot).Size(8, 8).TextColor(statusColor(t, chat.agent.Status))
 				}
-				ui.Text(c, chat.agent.Title()).FontSize(16).Bold()
+				ui.Text(c, chat.agent.Title()).FontSize(16).Bold().MaxLines(1).Ellipsis("…").Shrink(0)
 				meta := m.config.Name
 				if chat.agent.Project != "" {
 					meta += " · " + chat.agent.Project
@@ -115,9 +176,9 @@ func (a *application) workspaceView(c *ui.Context) {
 				if timer != "" {
 					meta += " · " + timer
 				}
-				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).Grow(1)
+				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).MaxLines(1).Ellipsis("…").MinWidth(0).Grow(1)
 				if a.demo {
-					ui.Text(c, "演示").FontSize(11).TextColor(t.Warning).Padding(2, 7).Radius(6).Background(t.Surface)
+					ui.Text(c, "演示").FontSize(11).TextColor(t.Warning).Padding(2, 7).Radius(6).Background(t.Surface).Shrink(0)
 				}
 				if chat.agent.TerminalOnly {
 					ui.Text(c, "终端").FontSize(12).TextColor(t.TextMuted)
@@ -193,8 +254,8 @@ func (a *application) workspaceView(c *ui.Context) {
 			})
 			a.operationNotice(c, operationKey(m, chat.agent))
 		})
-		ui.Row(c).Grow(1).Children(func() {
-			if !a.files || !filesFor(chat).expanded {
+		mainAndDetail := func() {
+			ui.Row(c).Fill().Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 					if a.mode == 1 {
 						a.terminalView(c, m, chat)
@@ -202,14 +263,28 @@ func (a *application) workspaceView(c *ui.Context) {
 						a.chatView(c, m, chat)
 					}
 				})
-			}
-			if a.details {
-				a.detailView(c, m, chat)
-			}
-			if a.files {
+				if a.details {
+					a.detailView(c, m, chat)
+				}
+			})
+		}
+		if a.files && filesFor(chat).expanded {
+			ui.Row(c).Grow(1).Children(func() {
+				if a.details {
+					a.detailView(c, m, chat)
+				}
 				a.fileView(c, m, chat)
+			})
+		} else if a.files {
+			if a.filesSplit < 20 || a.filesSplit > 85 {
+				a.filesSplit = 63
 			}
-		})
+			ui.SplitPercent(c, &a.filesSplit, mainAndDetail, func() {
+				a.fileView(c, m, chat)
+			}).SplitReset(63).Grow(1)
+		} else {
+			ui.Row(c).Grow(1).Children(mainAndDetail)
+		}
 	})
 }
 func (a *application) chatView(c *ui.Context, m *machine, chat *conversation) {
@@ -393,7 +468,7 @@ func (a *application) terminalView(c *ui.Context, m *machine, chat *conversation
 }
 func (a *application) detailView(c *ui.Context, m *machine, chat *conversation) {
 	t := c.Theme()
-	ui.Scroll(c).Width(290).FillHeight().Padding(20).Gap(14).BorderWidth(0, 0, 0, 1).BorderColor(t.Border).Children(func() {
+	ui.Scroll(c).Width(a.sidePanelWidth(c, 290, 220, 0.34)).FillHeight().Padding(20).Gap(14).BorderWidth(0, 0, 0, 1).BorderColor(t.Border).Children(func() {
 		ui.Text(c, "会话详情").Bold().FontSize(15)
 		for _, row := range [][2]string{{"电脑", m.config.Name}, {"项目", chat.agent.Project}, {"工作目录", chat.agent.Cwd}, {"Agent", chat.agent.Agent}, {"会话 ID", chat.agent.AgentSessionID}, {"连接", m.status}} {
 			rc := c.Key(row[0])

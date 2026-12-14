@@ -175,3 +175,76 @@ func TestConversationReflowsWithinItsPane(t *testing.T) {
 		}
 	}
 }
+
+func TestZoomPersistsShortcutsAndReflowsCleanly(t *testing.T) {
+	if got := (appearanceSettings{Zoom: 70}).normalized().zoomPercent(); got != 80 {
+		t.Fatalf("expected min zoom 80, got %d", got)
+	}
+	if got := (appearanceSettings{Zoom: 200}).normalized().zoomPercent(); got != 150 {
+		t.Fatalf("expected max zoom 150, got %d", got)
+	}
+	if got := (appearanceSettings{Zoom: 100}).normalized().Zoom; got != 0 {
+		t.Fatalf("expected default 100%% stored as 0, got %d", got)
+	}
+	a, _, _ := managementFixture(t)
+	tt := ui.NewTester(a.view, 1440, 900)
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	if a.appearance.zoomPercent() != 110 || a.store.appearance().zoomPercent() != 110 {
+		t.Fatalf("Cmd+= did not zoom to 110%%: %+v", a.appearance)
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	if a.appearance.zoomPercent() != 120 {
+		t.Fatalf("second Cmd+= did not zoom to 120%%: %+v", a.appearance)
+	}
+	a.files = true
+	tt.Frame()
+	input, ok := tt.Find("对话输入")
+	if !ok || input.W < 240 {
+		t.Fatalf("composer crushed under 120%% zoom with files open: %+v", input)
+	}
+	if dir := os.Getenv("HERDR_CHAT_SCREENSHOTS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "chat-1440-zoom-120-files.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, tt.Image())
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tt.Key(ui.Cmd, ui.KeyMinus)
+	if a.appearance.zoomPercent() != 110 {
+		t.Fatalf("Cmd+- did not zoom to 110%%: %+v", a.appearance)
+	}
+	tt.Key(ui.Cmd, ui.Key0)
+	if a.appearance.zoomPercent() != 100 || a.appearance.Zoom != 0 {
+		t.Fatalf("Cmd+0 did not reset zoom: %+v", a.appearance)
+	}
+	if err := tt.Click("外观"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("放大界面"); err != nil {
+		t.Fatal(err)
+	}
+	if a.appearance.zoomPercent() != 110 {
+		t.Fatalf("appearance zoom-in button failed: %+v", a.appearance)
+	}
+	if dir := os.Getenv("HERDR_CHAT_SCREENSHOTS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "appearance-zoom-dialog.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, tt.Image())
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tt.Click("重置缩放"); err != nil {
+		t.Fatal(err)
+	}
+	if a.appearance.zoomPercent() != 100 {
+		t.Fatalf("appearance reset zoom button failed: %+v", a.appearance)
+	}
+}

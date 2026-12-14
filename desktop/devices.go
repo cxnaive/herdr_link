@@ -105,7 +105,7 @@ func (a *application) devicesView(c *ui.Context) {
 			}
 		})
 		a.operationNotice(c, groupKey("devices", m.config.ID))
-		ui.Scroll(c).Height(270).Gap(10).Children(func() {
+		ui.Scroll(c).Height(a.modalBodyHeight(c, 280)).Gap(10).Children(func() {
 			for _, device := range d.devices {
 				id := relay.Text(device, "device_id")
 				name := relay.Text(device, "name")
@@ -187,7 +187,7 @@ func (a *application) devicesView(c *ui.Context) {
 		if d.message != "" {
 			ui.Text(c, d.message).FontSize(12).Selectable()
 		}
-	}).Width(680)
+	}).Width(a.modalWidth(c, 680))
 	if !open {
 		a.deviceDialog = nil
 	}

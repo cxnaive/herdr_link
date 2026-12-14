@@ -425,7 +425,7 @@ func (a *application) managementView(c *ui.Context) {
 		if d.kind != "agent_rename" {
 			a.operationNotice(c, key)
 		}
-		ui.Scroll(c).MaxHeight(470).Gap(12).Children(func() {
+		ui.Scroll(c).MaxHeight(a.modalBodyHeight(c, 470)).Gap(12).Children(func() {
 			switch d.kind {
 			case "agent_start":
 				ui.Text(c, d.workspace.Label+" · "+d.workspace.Cwd).Selectable().FontSize(13)
@@ -548,7 +548,7 @@ func (a *application) managementView(c *ui.Context) {
 		if ui.PrimaryButton(c, label).Disabled(!enabled).Clicked() {
 			a.submitManagement(d)
 		}
-	}).Width(600).MaxWidth(720)
+	}).Width(a.modalWidth(c, 620))
 	if !open {
 		a.management = nil
 	}

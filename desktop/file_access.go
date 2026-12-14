@@ -191,7 +191,7 @@ func (a *application) fileAccessView(c *ui.Context) {
 				a.setFileAccess(d)
 			}
 		})
-	}).Width(570)
+	}).Width(a.modalWidth(c, 570))
 	if !open {
 		a.fileAccessDialog = nil
 	}

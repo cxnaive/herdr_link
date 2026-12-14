@@ -132,6 +132,7 @@ type application struct {
 	chats                          map[string]*conversation
 	selectedMachine, selectedAgent string
 	sidebar                        float32
+	filesSplit                     float32
 	mode                           int
 	query                          string
 	pairing                        bool
@@ -160,7 +161,7 @@ type application struct {
 
 func newApplication(demo bool) *application {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &application{ctx: ctx, cancel: cancel, sidebar: 260, chats: map[string]*conversation{}, collapsed: map[string]bool{}, operations: map[string]string{}, busyOperations: map[string]bool{}, appearance: appearanceSettings{}.normalized(), demo: demo, status: "正在打开本机凭据…"}
+	return &application{ctx: ctx, cancel: cancel, sidebar: 260, filesSplit: 63, chats: map[string]*conversation{}, collapsed: map[string]bool{}, operations: map[string]string{}, busyOperations: map[string]bool{}, appearance: appearanceSettings{}.normalized(), demo: demo, status: "正在打开本机凭据…"}
 }
 func main() {
 	log.Println("Herdr Desktop starting")
@@ -178,6 +179,10 @@ func main() {
 			{Label: "外观…", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.appearanceOpen = true; app.win.Invalidate() }},
 			{Label: "对话", Accelerator: "CmdOrCtrl+1", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.setMode(0); app.win.Invalidate() }},
 			{Label: "终端", Accelerator: "CmdOrCtrl+2", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.setMode(1); app.win.Invalidate() }},
+			{Type: mygo.MenuItemSeparator},
+			{Label: "放大", Accelerator: "CmdOrCtrl+=", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.adjustZoom(zoomStep); app.win.Invalidate() }},
+			{Label: "缩小", Accelerator: "CmdOrCtrl+-", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.adjustZoom(-zoomStep); app.win.Invalidate() }},
+			{Label: "实际大小", Accelerator: "CmdOrCtrl+0", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { app.resetZoom(); app.win.Invalidate() }},
 		}}, {Role: mygo.RoleWindowMenu},
 	}))
 	mygo.App.WhenReady(func() {
@@ -192,7 +197,7 @@ func main() {
 			}
 		})
 		log.Println("Creating native window")
-		app.win = mygo.NewWindow(mygo.WindowOptions{Title: "Herdr Desktop", Width: 1280, Height: 840, MinWidth: 800, MinHeight: 560, StateKey: "main", Content: ui.View(app.view)})
+		app.win = mygo.NewWindow(mygo.WindowOptions{Title: "Herdr Desktop", Width: 1440, Height: 900, MinWidth: 800, MinHeight: 560, StateKey: "main", Content: ui.View(app.view)})
 		if err := app.win.SetIcon(appIcon); err != nil {
 			log.Printf("window icon: %v", err)
 		}

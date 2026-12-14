@@ -1,9 +1,17 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/herdr-terminal"
 	"github.com/egoist/mygo/ui"
+)
+
+const (
+	minZoomPercent = 80
+	maxZoomPercent = 150
+	zoomStep       = 10
 )
 
 type appearanceSettings struct {
@@ -11,6 +19,7 @@ type appearanceSettings struct {
 	Terminal            string
 	OriginalColors      bool
 	OriginalBackgrounds bool
+	Zoom                int
 }
 
 func (p appearanceSettings) normalized() appearanceSettings {
@@ -26,7 +35,31 @@ func (p appearanceSettings) normalized() appearanceSettings {
 	default:
 		p.Terminal = "dark"
 	}
+	if p.Zoom != 0 {
+		z := ((p.Zoom + zoomStep/2) / zoomStep) * zoomStep
+		if z < minZoomPercent {
+			z = minZoomPercent
+		}
+		if z > maxZoomPercent {
+			z = maxZoomPercent
+		}
+		if z == 100 {
+			p.Zoom = 0
+		} else {
+			p.Zoom = z
+		}
+	}
 	return p
+}
+func (p appearanceSettings) zoomPercent() int {
+	n := p.normalized()
+	if n.Zoom == 0 {
+		return 100
+	}
+	return n.Zoom
+}
+func (p appearanceSettings) zoomFactor() float32 {
+	return float32(p.zoomPercent()) / 100
 }
 func (p appearanceSettings) appDark(systemDark bool) bool {
 	if palette, ok := findInterfacePalette(p.Application); ok {
@@ -263,6 +296,21 @@ func (a *application) appearanceView(c *ui.Context) {
 		}
 		appearanceChoice(c, "应用主题", &p.Application, ids, labels)
 		ui.Text(c, "本机保存，立即生效；不影响连接、草稿或远端设置。").FontSize(12).TextColor(c.Theme().TextMuted).Wrap()
+		ui.Text(c, "界面缩放").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			zoom := p.zoomPercent()
+			if ui.Button(c, "−").Label("缩小界面").Disabled(zoom <= minZoomPercent).Clicked() {
+				p.Zoom = zoom - zoomStep
+			}
+			ui.Text(c, fmt.Sprintf("%d%%", zoom)).Bold().FontSize(13).Width(56).TextAlign(ui.Center)
+			if ui.Button(c, "＋").Label("放大界面").Disabled(zoom >= maxZoomPercent).Clicked() {
+				p.Zoom = zoom + zoomStep
+			}
+			ui.Spacer(c)
+			if ui.Button(c, "重置").Label("重置缩放").Disabled(zoom == 100).Clicked() {
+				p.Zoom = 0
+			}
+		})
 		appearanceChoice(c, "终端配色", &p.Terminal, []string{"dark", "light", "application"}, []string{"柔和深色", "柔和浅色", "跟随应用"})
 		enhance := !p.OriginalColors
 		ui.Checkbox(c, &enhance, "增强终端文字对比度")
@@ -283,5 +331,5 @@ func (a *application) appearanceView(c *ui.Context) {
 		if a.appearanceMessage != "" {
 			ui.Text(c, a.appearanceMessage).FontSize(12).TextColor(c.Theme().Warning)
 		}
-	}).Width(480)
+	}).Width(a.modalWidth(c, 480))
 }

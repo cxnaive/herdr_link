@@ -340,11 +340,9 @@ func fileSize(n int64) string {
 func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 	a.ensureFiles(m, chat)
 	f, t := filesFor(chat), c.Theme()
-	panel := ui.Column(c.Key("files:"+m.config.ID+chat.agent.Identity())).FillHeight().Padding(16).Gap(12).BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
+	panel := ui.Column(c.Key("files:"+m.config.ID+chat.agent.Identity())).Fill().MinWidth(0).Padding(16).Gap(12).BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
 	if f.expanded {
 		panel.Grow(1)
-	} else {
-		panel.Width(380)
 	}
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {

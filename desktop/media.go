@@ -312,10 +312,10 @@ func (a *application) conversationImagesView(c *ui.Context, m *machine, chat *co
 			}
 		}
 		ic := c.Key("image:" + key)
-		ui.Column(ic).Gap(5).MaxWidth(420).Children(func() {
+		ui.Column(ic).Gap(5).MaxWidth(560).Children(func() {
 			if pic.bitmap != nil {
 				w, h := pic.bitmap.Size()
-				if ui.Image(ic, pic.bitmap).FillWidth().AspectRatio(float32(w) / float32(h)).MaxHeight(260).Label("图像预览：" + pic.label).Clicked() {
+				if ui.Image(ic, pic.bitmap).FillWidth().AspectRatio(float32(w) / float32(h)).MaxHeight(340).Label("图像预览：" + pic.label).Clicked() {
 					a.showImage(pic)
 				}
 			} else if pic.loading {
@@ -371,12 +371,14 @@ func (a *application) imageDialog(c *ui.Context) {
 		return
 	}
 	open := true
+	modalW := a.modalWidth(c, 960)
+	bodyH := a.modalBodyHeight(c, 640)
 	ui.Modal(c, &open, func() {
 		if pic.loading {
 			ui.Spinner(c).Size(16, 16)
 		}
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, pic.label).Bold().Grow(1)
+			ui.Text(c, pic.label).Bold().MaxLines(1).Ellipsis("…").MinWidth(0).Grow(1)
 			if ui.Button(c, "缩小").Clicked() {
 				a.imageZoom = max(.25, a.imageZoom/1.25)
 			}
@@ -390,12 +392,13 @@ func (a *application) imageDialog(c *ui.Context) {
 		})
 		if pic.bitmap != nil {
 			w, h := pic.bitmap.Size()
-			ui.Scroll(c).Height(560).FillWidth().Children(func() {
-				width := float32(720 * a.imageZoom)
+			ui.Scroll(c).Height(bodyH).FillWidth().Children(func() {
+				baseW := max(float32(280), modalW-80)
+				width := baseW * float32(a.imageZoom)
 				ui.Image(c, pic.bitmap).Size(width, width*float32(h)/float32(w))
 			})
 		}
-	}).Width(800).MaxWidth(1000)
+	}).Width(modalW)
 	if !open {
 		a.imagePreview = nil
 	}
