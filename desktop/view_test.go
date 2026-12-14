@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image/png"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cxnaive/herdr-desktop/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -246,5 +248,45 @@ func TestZoomPersistsShortcutsAndReflowsCleanly(t *testing.T) {
 	}
 	if a.appearance.zoomPercent() != 100 {
 		t.Fatalf("appearance reset zoom button failed: %+v", a.appearance)
+	}
+}
+
+func TestStorageSlowAndFailureGuidanceAllowsRetry(t *testing.T) {
+	if !strings.Contains(storageSlowHint("linux"), "gnome-keyring-daemon") {
+		t.Fatal("linux hint missing gnome-keyring recovery guidance")
+	}
+	if !strings.Contains(storageSlowHint("darwin"), "钥匙串") {
+		t.Fatal("macOS hint missing Keychain guidance")
+	}
+	a := newApplication(false)
+	defer a.cancel()
+	attempts := 0
+	a.openStore = func() (*storage, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, errors.New("secret service: collection is locked")
+		}
+		v, err := vault.Open(filepath.Join(t.TempDir(), "state.enc"), make([]byte, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &storage{vault: v, state: savedState{Drafts: map[string]string{}, Uncertain: map[string]bool{}}}, nil
+	}
+	a.storeSlow = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	if !tt.HasText("正在等待系统凭据解锁…") {
+		t.Fatal("slow keyring prompt missing")
+	}
+	if err := tt.Click("重新尝试"); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || a.storeError == "" || !tt.HasText("无法打开本机加密凭据") {
+		t.Fatalf("first retry did not show failure guidance: attempts=%d err=%q", attempts, a.storeError)
+	}
+	if err := tt.Click("重试打开凭据"); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 2 || a.store == nil || a.storeError != "" || a.storeSlow {
+		t.Fatalf("second retry did not recover storage: attempts=%d store=%v err=%q slow=%v", attempts, a.store != nil, a.storeError, a.storeSlow)
 	}
 }

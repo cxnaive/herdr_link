@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"runtime"
 	"time"
 
 	"github.com/cxnaive/herdr-desktop/internal/pdfview"
@@ -157,6 +158,110 @@ type application struct {
 	appearanceOpen                 bool
 	appearanceMessage              string
 	systemDark                     bool
+	storeSlow                      bool
+	storeError                     string
+	storeLoadEpoch                 uint64
+	openStore                      func() (*storage, error)
+	windowReady                    bool
+	preferencesReady               bool
+}
+
+const storageSlowThreshold = 4 * time.Second
+
+func storageSlowHint(goos string) string {
+	switch goos {
+	case "linux":
+		return "正在等待系统密钥环解锁。若未弹出密码框，请打开「密码和密钥」解锁「登录」密钥环，或在终端运行 systemctl --user restart gnome-keyring-daemon 后点击重试。"
+	case "darwin":
+		return "正在等待 macOS 钥匙串解锁或授权，请查看系统弹窗并允许访问；完成后会自动继续。"
+	case "windows":
+		return "正在等待 Windows 凭据管理器响应，请检查是否有系统提示窗口，或稍后点击重试。"
+	default:
+		return "正在等待系统凭据服务响应，请确认系统密钥环已解锁，或点击重试。"
+	}
+}
+
+func (a *application) startStorageLoad() {
+	if a.demo || a.store != nil {
+		return
+	}
+	a.storeLoadEpoch++
+	epoch := a.storeLoadEpoch
+	a.storeSlow = false
+	a.storeError = ""
+	a.status = "正在打开本机凭据…"
+	opener := a.openStore
+	if opener == nil {
+		opener = openStorage
+	}
+	update := func(fn func()) {
+		if a.win != nil {
+			a.win.Update(fn)
+		} else {
+			fn()
+		}
+	}
+	var slowTimer *time.Timer
+	if a.win != nil {
+		slowTimer = time.AfterFunc(storageSlowThreshold, func() {
+			update(func() {
+				if a.storeLoadEpoch != epoch || a.store != nil || a.storeError != "" {
+					return
+				}
+				a.storeSlow = true
+				a.status = storageSlowHint(runtime.GOOS)
+				if a.windowReady {
+					a.win.Show()
+				}
+			})
+		})
+	}
+	run := func() {
+		s, err := opener()
+		if slowTimer != nil {
+			slowTimer.Stop()
+		}
+		update(func() {
+			if a.storeLoadEpoch != epoch || a.store != nil {
+				return
+			}
+			a.preferencesReady = true
+			a.storeSlow = false
+			defer func() {
+				if a.windowReady && a.win != nil {
+					a.win.Show()
+				}
+			}()
+			if err != nil {
+				a.storeError = err.Error()
+				a.status = "无法打开本机加密存储：" + err.Error()
+				return
+			}
+			a.storeError = ""
+			a.store = s
+			a.collapsed = s.sidebarGroups()
+			a.operations = s.operations()
+			a.appearance = s.appearance()
+			a.applyAppearance()
+			a.status = ""
+			for _, c := range s.computers() {
+				m := &machine{config: c, status: "未连接"}
+				a.machines = append(a.machines, m)
+				a.connect(m)
+			}
+			if len(a.machines) == 0 {
+				a.pairing = true
+				if localRelaySupported() {
+					a.findLocalRelays()
+				}
+			}
+		})
+	}
+	if a.win != nil {
+		go run()
+	} else {
+		run()
+	}
 }
 
 func newApplication(demo bool) *application {
@@ -201,10 +306,10 @@ func main() {
 		if err := app.win.SetIcon(appIcon); err != nil {
 			log.Printf("window icon: %v", err)
 		}
-		windowReady, preferencesReady := false, app.demo
+		app.windowReady, app.preferencesReady = false, app.demo
 		app.win.OnReadyToShow(func() {
-			windowReady = true
-			if preferencesReady {
+			app.windowReady = true
+			if app.preferencesReady || app.storeSlow {
 				app.win.Show()
 			}
 		})
@@ -219,38 +324,7 @@ func main() {
 			app.win.Invalidate()
 			return
 		}
-		go func() {
-			s, err := openStorage()
-			app.win.Update(func() {
-				preferencesReady = true
-				defer func() {
-					if windowReady {
-						app.win.Show()
-					}
-				}()
-				if err != nil {
-					app.status = "无法打开本机加密存储：" + err.Error()
-					return
-				}
-				app.store = s
-				app.collapsed = s.sidebarGroups()
-				app.operations = s.operations()
-				app.appearance = s.appearance()
-				app.applyAppearance()
-				app.status = ""
-				for _, c := range s.computers() {
-					m := &machine{config: c, status: "未连接"}
-					app.machines = append(app.machines, m)
-					app.connect(m)
-				}
-				if len(app.machines) == 0 {
-					app.pairing = true
-					if localRelaySupported() {
-						app.findLocalRelays()
-					}
-				}
-			})
-		}()
+		app.startStorageLoad()
 		go func() {
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()

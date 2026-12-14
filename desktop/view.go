@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -147,6 +148,30 @@ func (a *application) workspaceView(c *ui.Context) {
 	t := c.Theme()
 	m, chat := a.selected()
 	if chat == nil {
+		if !a.demo && a.store == nil && (a.storeSlow || a.storeError != "") {
+			ui.Column(c).Fill().Center().Padding(32).Children(func() {
+				ui.Column(c).MaxWidth(520).FillWidth().Padding(24).Gap(12).Radius(14).Background(t.Surface).BorderWidth(1).BorderColor(t.Border).Children(func() {
+					if a.storeError != "" {
+						ui.Text(c, "无法打开本机加密凭据").FontSize(20).Bold().TextColor(t.Warning)
+						ui.Text(c, a.storeError).FontSize(13).TextColor(t.Text).Wrap().Selectable()
+						ui.Text(c, storageSlowHint(runtime.GOOS)).FontSize(12).TextColor(t.TextMuted).Wrap().Selectable()
+						if ui.PrimaryButton(c, "重试打开凭据").Clicked() {
+							a.startStorageLoad()
+						}
+					} else {
+						ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Spinner(c).Size(18, 18)
+							ui.Text(c, "正在等待系统凭据解锁…").FontSize(20).Bold()
+						})
+						ui.Text(c, storageSlowHint(runtime.GOOS)).FontSize(13).TextColor(t.TextMuted).Wrap().Selectable()
+						if ui.Button(c, "重新尝试").Clicked() {
+							a.startStorageLoad()
+						}
+					}
+				})
+			})
+			return
+		}
 		ui.Column(c).Fill().Center().Gap(15).Children(func() {
 			ui.Text(c, "你的 Agent 工作台").FontSize(26).Bold()
 			ui.Text(c, "连接电脑，然后从左侧选择一个 Agent。").TextColor(t.TextMuted)
