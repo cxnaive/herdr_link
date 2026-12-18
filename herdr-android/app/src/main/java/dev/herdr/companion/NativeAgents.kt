@@ -816,13 +816,17 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         val binding = WorkspaceBinding.fromAgent(relay, agent)
         val unrestricted = unrestrictedFiles(relay)
         reviewer?.close()
+        val id = relay
         val download: ((String, Boolean) -> Unit)? = if (capability("workspace_file_download_v1") && downloads != null) { path, share ->
-            val view = reviewer; val version = view?.requestVersion; val id = relay
+            val view = reviewer; val version = view?.requestVersion
             downloads.start(path, share, { active && unrestrictedFiles(relay) == unrestricted && reviewer === view && view?.isOpen == true && view.requestVersion == version && current()?.let { WorkspaceBinding.fromAgent(relay, it) } == binding }) { payload, callback ->
                 engine.request(id, FileReadScope.apply(AgentProtocol.command(id, agent, "workspace_file_download"), unrestricted).apply { payload.keys().forEach { put(it, payload.get(it)) } }, 60000, callback)
             }
         } else null
-        reviewer = DocumentReviewer(context, binding.cwd, { active && unrestrictedFiles(relay) == unrestricted && current()?.let { WorkspaceBinding.fromAgent(relay, it) } == binding }, download, unrestricted) { path, done ->
+        val chunker: ((JSONObject, (JSONObject?, String?) -> Unit) -> Unit)? = if (capability("workspace_file_download_v1")) { payload, callback ->
+            engine.request(id, FileReadScope.apply(AgentProtocol.command(id, agent, "workspace_file_download"), unrestricted).apply { payload.keys().forEach { put(it, payload.get(it)) } }, 30000, callback)
+        } else null
+        reviewer = DocumentReviewer(context, binding.cwd, { active && unrestrictedFiles(relay) == unrestricted && current()?.let { WorkspaceBinding.fromAgent(relay, it) } == binding }, download, unrestricted, chunker) { path, done ->
             val extended = capability("workspace_file_read_v1") || capability("workspace_mobile_files_v1")
             val view = reviewer; val version = view?.requestVersion
             if (capability("workspace_file_download_v1")) DocumentTransfer.preview(path,

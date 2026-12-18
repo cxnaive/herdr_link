@@ -245,7 +245,7 @@ func (a *application) workspaceView(c *ui.Context) {
 						if a.files {
 							a.ensureFiles(m, chat)
 						} else if chat.files != nil {
-							chat.files.closePDF()
+							chat.files.closePreview()
 						}
 					}
 					infoFg := t.TextMuted
@@ -258,7 +258,7 @@ func (a *application) workspaceView(c *ui.Context) {
 						a.details = !a.details
 						a.files = false
 						if chat.files != nil {
-							chat.files.closePDF()
+							chat.files.closePreview()
 						}
 					}
 					moreBtn := ui.Button(c, "").Label("管理").Padding(5, 7)

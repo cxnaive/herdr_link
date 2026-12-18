@@ -86,7 +86,7 @@ func (a *application) selectAgent(m *machine, agent relay.Agent) {
 		old.uploadCancel()
 	}
 	if _, old := a.selected(); old != nil && old.files != nil {
-		old.files.closePDF()
+		old.files.closePreview()
 	}
 	a.imagePreview = nil
 	a.selectedMachine = m.config.ID
@@ -197,7 +197,7 @@ func (a *application) connect(m *machine) {
 				chat.uploadCancel()
 			}
 			if f := chat.files; f != nil {
-				f.closePDF()
+				f.closePreview()
 				if f.cancel != nil {
 					f.cancel()
 				}

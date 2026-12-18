@@ -34,6 +34,9 @@ type Directory struct {
 	Total      int         `json:"total"`
 	Skipped    int         `json:"skipped"`
 }
+
+const DownloadChunkBytes = 512 * 1024
+
 type FileMetadata struct {
 	Path             string `json:"path"`
 	Kind             string `json:"kind"`
@@ -41,6 +44,7 @@ type FileMetadata struct {
 	Size             int64  `json:"size"`
 	ReadOnly         bool   `json:"read_only"`
 	PreviewAvailable bool   `json:"preview_available"`
+	PreviewReason    string `json:"preview_reason"`
 	DownloadRevision string `json:"download_revision"`
 	MetadataOnly     bool   `json:"metadata_only"`
 }
@@ -137,59 +141,78 @@ func GetFileMetadata(ctx context.Context, s Requester, a Agent, p string) (FileM
 	return meta, nil
 }
 
+// ReadDownloadChunk fetches and authenticates a single bounded chunk at offset.
+func ReadDownloadChunk(ctx context.Context, s Requester, a Agent, meta FileMetadata, offset int64) ([]byte, error) {
+	if !validFilePath(meta.Path) || !validDigest(meta.DownloadRevision) || meta.Size < 0 || !meta.ReadOnly {
+		return nil, errors.New("文件信息无效")
+	}
+	if offset < 0 || offset > meta.Size {
+		return nil, errors.New("读取位置超出文件范围")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cursor := ""
+	if offset > 0 {
+		cursor = strconv.FormatInt(offset, 10)
+	}
+	m := fileRequest(a, "workspace_file_download", meta.Path)
+	m["expected_revision"], m["cursor"] = meta.DownloadRevision, cursor
+	chunkCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	reply, err := s.Request(chunkCtx, m)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	var part struct {
+		FileMetadata
+		Data        string `json:"data"`
+		Offset      int64  `json:"offset"`
+		NextCursor  string `json:"next_cursor"`
+		ChunkSHA256 string `json:"chunk_sha256"`
+	}
+	bad := errors.New("文件在读取时发生变化，请重新打开")
+	if decodeFileMessage(reply, &part) != nil || part.Path != meta.Path || part.Size != meta.Size || part.Offset != offset || part.DownloadRevision != meta.DownloadRevision || part.Kind != meta.Kind || !part.ReadOnly || part.MetadataOnly || len(part.Data) > 720*1024 {
+		return nil, bad
+	}
+	b, err := base64.StdEncoding.DecodeString(part.Data)
+	if err != nil || len(b) > DownloadChunkBytes || int64(len(b)) > meta.Size-offset {
+		return nil, bad
+	}
+	digest := sha256.Sum256(b)
+	if hex.EncodeToString(digest[:]) != part.ChunkSHA256 {
+		return nil, bad
+	}
+	next := offset + int64(len(b))
+	if (part.NextCursor == "" && next != meta.Size) || (part.NextCursor != "" && (len(b) == 0 || next >= meta.Size || part.NextCursor != strconv.FormatInt(next, 10))) {
+		return nil, bad
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
 // Download streams authenticated chunks to the caller's temporary file. Every
 // chunk must belong to the same revision, path and offset; writes never retry.
 func Download(ctx context.Context, s Requester, a Agent, meta FileMetadata, out io.Writer, progress func(int64)) error {
 	if !validFilePath(meta.Path) || !validDigest(meta.DownloadRevision) || meta.Size < 0 || !meta.ReadOnly {
 		return errors.New("文件信息无效")
 	}
-	offset, cursor := int64(0), ""
+	offset := int64(0)
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		m := fileRequest(a, "workspace_file_download", meta.Path)
-		m["expected_revision"], m["cursor"] = meta.DownloadRevision, cursor
-		chunkCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		reply, err := s.Request(chunkCtx, m)
-		cancel()
+		b, err := ReadDownloadChunk(ctx, s, a, meta, offset)
 		if err != nil {
-			return err
-		}
-		var part struct {
-			FileMetadata
-			Data        string `json:"data"`
-			Offset      int64  `json:"offset"`
-			NextCursor  string `json:"next_cursor"`
-			ChunkSHA256 string `json:"chunk_sha256"`
-		}
-		bad := errors.New("文件在下载时发生变化，请重新下载")
-		if decodeFileMessage(reply, &part) != nil || part.Path != meta.Path || part.Size != meta.Size || part.Offset != offset || part.DownloadRevision != meta.DownloadRevision || part.Kind != meta.Kind || !part.ReadOnly || part.MetadataOnly || len(part.Data) > 720*1024 {
-			return bad
-		}
-		b, err := base64.StdEncoding.DecodeString(part.Data)
-		if err != nil || len(b) > 512*1024 || int64(len(b)) > meta.Size-offset {
-			return bad
-		}
-		digest := sha256.Sum256(b)
-		if hex.EncodeToString(digest[:]) != part.ChunkSHA256 {
-			return bad
-		}
-		next := offset + int64(len(b))
-		if (part.NextCursor == "" && next != meta.Size) || (part.NextCursor != "" && (len(b) == 0 || next >= meta.Size || part.NextCursor != strconv.FormatInt(next, 10))) {
-			return bad
-		}
-		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err = writeAll(out, b); err != nil {
 			return err
 		}
-		offset, cursor = next, part.NextCursor
+		offset += int64(len(b))
 		if progress != nil {
 			progress(offset)
 		}
-		if cursor == "" {
+		if offset >= meta.Size {
 			return nil
 		}
 	}

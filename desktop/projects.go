@@ -146,7 +146,7 @@ func (a *application) submitProject(d *projectDialog) {
 		for key, chat := range a.chats {
 			if strings.HasPrefix(key, m.config.ID+":") {
 				if chat.files != nil {
-					chat.files.closePDF()
+					chat.files.closePreview()
 					if chat.files.cancel != nil {
 						chat.files.cancel()
 					}

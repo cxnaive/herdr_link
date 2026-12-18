@@ -16,6 +16,7 @@ import (
 
 	"github.com/cxnaive/herdr-desktop/internal/pdfview"
 	"github.com/cxnaive/herdr-desktop/internal/relay"
+	"github.com/cxnaive/herdr-desktop/internal/videoview"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -37,6 +38,8 @@ type fileBrowser struct {
 	md                                                *markdown.Options
 	pdf                                               *pdfview.Viewer
 	pdfLoading                                        bool
+	video                                             *videoview.Viewer
+	videoLoading                                      bool
 	expanded                                          bool
 	showHidden                                        bool
 	jumpPath                                          string
@@ -76,11 +79,24 @@ func (f *fileBrowser) closePDF() {
 	f.pdfLoading = false
 }
 
+func (f *fileBrowser) closeVideo() {
+	if f.video != nil {
+		f.video.Close()
+		f.video = nil
+	}
+	f.videoLoading = false
+}
+
+func (f *fileBrowser) closePreview() {
+	f.closePDF()
+	f.closeVideo()
+}
+
 func filesFor(chat *conversation) *fileBrowser {
 	f := chat.files
 	if f == nil || f.agent.TerminalIdentity() != chat.agent.TerminalIdentity() || f.agent.Cwd != chat.agent.Cwd {
 		if f != nil {
-			f.closePDF()
+			f.closePreview()
 			if f.cancel != nil {
 				f.cancel()
 			}
@@ -103,6 +119,9 @@ func (a *application) ensureFiles(m *machine, chat *conversation) {
 	if f.document != nil && f.document.Kind == "pdf" && f.pdf == nil && f.previewMessage == "" {
 		a.preparePDF(f)
 	}
+	if f.metadata != nil && f.metadata.PreviewAvailable && f.metadata.Kind == "video" && f.video == nil && f.previewMessage == "" {
+		a.prepareVideo(m, f)
+	}
 }
 func (a *application) fileRequestCurrent(m *machine, chat *conversation, f *fileBrowser, epoch, operation uint64) bool {
 	return m.epoch == epoch && m.fileEpoch == f.fileEpoch && m.filesystemRead == f.filesystem && chat.files == f && f.operation == operation && slices.ContainsFunc(m.agents, func(agent relay.Agent) bool {
@@ -112,7 +131,7 @@ func (a *application) fileRequestCurrent(m *machine, chat *conversation, f *file
 func (a *application) loadDirectory(m *machine, chat *conversation, p string, more bool) {
 	f := filesFor(chat)
 	f.filesystem, f.fileEpoch = m.filesystemRead, m.fileEpoch
-	f.closePDF()
+	f.closePreview()
 	f.md = &markdown.Options{}
 	if f.cancel != nil {
 		f.cancel()
@@ -171,7 +190,7 @@ func (a *application) loadDirectory(m *machine, chat *conversation, p string, mo
 func (a *application) openFile(m *machine, chat *conversation, p string) {
 	f := filesFor(chat)
 	f.filesystem, f.fileEpoch = m.filesystemRead, m.fileEpoch
-	f.closePDF()
+	f.closePreview()
 	f.attempted = true
 	if f.cancel != nil {
 		f.cancel()
@@ -208,7 +227,9 @@ func (a *application) openFile(m *machine, chat *conversation, p string) {
 		var bitmap *ui.Bitmap
 		previewMessage := ""
 		if err == nil {
-			if meta.PreviewAvailable && (meta.Kind == "text" || meta.Kind == "image" || meta.Kind == "pdf") {
+			if meta.PreviewAvailable && meta.Kind == "video" {
+				// Video streams on-demand via authenticated workspace_file_download chunks.
+			} else if meta.PreviewAvailable && (meta.Kind == "text" || meta.Kind == "image" || meta.Kind == "pdf") {
 				value, readErr := relay.ReadDocument(ctx, s, agent, p)
 				if readErr != nil {
 					previewMessage = "预览暂不可用，可下载原文件"
@@ -224,6 +245,8 @@ func (a *application) openFile(m *machine, chat *conversation, p string) {
 						}
 					}
 				}
+			} else if meta.PreviewReason != "" {
+				previewMessage = meta.PreviewReason
 			} else {
 				previewMessage = "此文件暂不支持预览，可下载查看"
 			}
@@ -241,6 +264,8 @@ func (a *application) openFile(m *machine, chat *conversation, p string) {
 			f.metadata, f.document, f.bitmap, f.previewMessage = &meta, doc, bitmap, previewMessage
 			if doc != nil && doc.Kind == "pdf" {
 				a.preparePDF(f)
+			} else if meta.PreviewAvailable && meta.Kind == "video" && previewMessage == "" {
+				a.prepareVideo(m, f)
 			}
 			a.configureFileMarkdown(m, chat, f)
 		})
@@ -361,6 +386,7 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 				}
 				if ui.Button(c, "收起").FontSize(12).Clicked() {
 					a.files = false
+					f.closePreview()
 				}
 			}).Label("文件面板操作")
 		})
@@ -370,7 +396,7 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 		if f.previewPath != "" {
 			ui.Row(c).Gap(8).Children(func() {
 				if ui.Button(c, "返回目录").Clicked() {
-					f.closePDF()
+					f.closePreview()
 					if f.cancel != nil {
 						f.cancel()
 					}
@@ -391,13 +417,22 @@ func (a *application) fileView(c *ui.Context, m *machine, chat *conversation) {
 			})
 			ui.Text(c, path.Base(f.previewPath)).Bold().Selectable()
 			if f.metadata != nil {
-				ui.Text(c, fileSize(f.metadata.Size)+" · 只读").FontSize(11).TextColor(t.TextMuted)
+				metaLine := fileSize(f.metadata.Size) + " · 只读"
+				if f.metadata.Kind == "video" && f.video != nil {
+					metaLine = fileSize(f.metadata.Size) + " · 流式预览 · 只读"
+				}
+				ui.Text(c, metaLine).FontSize(11).TextColor(t.TextMuted)
 			}
 			if f.pdf != nil {
 				if f.pdfLoading {
 					ui.Spinner(c).Size(16, 16)
 				}
 				ui.WebView(c, f.pdf.Web).Grow(1).FillWidth()
+			} else if f.video != nil {
+				if f.videoLoading {
+					ui.Spinner(c).Size(16, 16)
+				}
+				ui.WebView(c, f.video.Web).Grow(1).FillWidth()
 			} else {
 				ui.Scroll(c.Key("preview:" + f.previewPath)).Grow(1).Gap(10).Children(func() {
 					if f.loading {
@@ -553,6 +588,38 @@ func (a *application) preparePDF(f *fileBrowser) {
 		return
 	}
 	f.pdf = v
+	f.expanded = true
+}
+
+func (a *application) prepareVideo(m *machine, f *fileBrowser) {
+	if a.win == nil || f.metadata == nil || m.session == nil {
+		return
+	}
+	meta := *f.metadata
+	agent := f.agent
+	reader := a.fileReader(m)
+	operation, epoch, fileEpoch := f.operation, m.epoch, f.fileEpoch
+	f.videoLoading = true
+	v, err := videoview.New(reader.Context, a.win, meta.MediaType, meta.Size, func(ctx context.Context, offset int64) ([]byte, error) {
+		return relay.ReadDownloadChunk(ctx, reader, agent, meta, offset)
+	}, func(loadErr error) {
+		a.win.Update(func() {
+			if f.operation != operation || m.epoch != epoch || m.fileEpoch != fileEpoch {
+				return
+			}
+			f.videoLoading = false
+			if loadErr != nil {
+				f.closeVideo()
+				f.previewMessage = "视频暂时无法预览，可下载查看"
+			}
+		})
+	})
+	if err != nil {
+		f.videoLoading = false
+		f.previewMessage = "视频暂时无法预览，可下载查看"
+		return
+	}
+	f.video = v
 	f.expanded = true
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cxnaive/herdr-desktop/internal/pdfview"
 	"github.com/cxnaive/herdr-desktop/internal/relay"
+	"github.com/cxnaive/herdr-desktop/internal/videoview"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/herdr-terminal"
 	"github.com/egoist/mygo/ui"
@@ -352,9 +353,10 @@ func (a *application) shutdown() {
 	a.cancel()
 	for _, chat := range a.chats {
 		if chat.files != nil {
-			chat.files.closePDF()
+			chat.files.closePreview()
 		}
 	}
+	videoview.Shutdown()
 	for _, m := range a.machines {
 		if m.cancel != nil {
 			m.cancel()

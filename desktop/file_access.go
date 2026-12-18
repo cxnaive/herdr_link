@@ -43,7 +43,7 @@ func (a *application) applyFileAccess(m *machine, enabled, force bool) {
 			continue
 		}
 		if f := chat.files; f != nil {
-			f.closePDF()
+			f.closePreview()
 			if f.cancel != nil {
 				f.cancel()
 			}

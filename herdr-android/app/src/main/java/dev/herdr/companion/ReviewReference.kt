@@ -19,6 +19,7 @@ data class ReviewReference(val path: String, val label: String = FileRules.safeN
         path.substringAfterLast('.').lowercase(Locale.ROOT) == "pdf" -> "pdf"
         FileRules.isMarkdown(path) -> "markdown"
         Regex("(?i)\\.(png|jpe?g|webp|gif|bmp)$").containsMatchIn(path) -> "image"
+        Regex("(?i)\\.(mp4|m4v|webm|mov)$").containsMatchIn(path) -> "video"
         else -> "file"
     }
 }

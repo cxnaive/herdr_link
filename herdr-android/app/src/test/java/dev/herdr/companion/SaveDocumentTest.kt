@@ -23,6 +23,9 @@ class SaveDocumentTest {
             "figure.png" to "image/png",
             "image.jpeg" to "image/jpeg",
             "photo.webp" to "image/webp",
+            "demo.mp4" to "video/mp4",
+            "clip.webm" to "video/webm",
+            "capture.mov" to "video/quicktime",
             "table.xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "run.custom-extension" to "application/octet-stream",
             "LICENSE" to "application/octet-stream"

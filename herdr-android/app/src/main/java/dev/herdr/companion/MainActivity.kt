@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
     private var busy = false
     private var fileGeneration = 0
     private var pdf: PdfPreview? = null
+    private var video: VideoPreviewView? = null
     private var fileReviewer: DocumentReviewer? = null
     private val documentDownloads = DocumentDownloads(this)
     private val unrestrictedFiles = mutableSetOf<String>()
@@ -212,8 +213,8 @@ class MainActivity : ComponentActivity() {
         if (sharedLink.isNotBlank() && engine.ready) { val link = sharedLink; sharedLink = ""; confirmPair(link) }
         monitorControlsChanged()
     }
-    override fun onStop() { keepDraft(); nativeAgents.pause(); sharedRelay.detachUI(this); super.onStop() }
-    override fun onDestroy() { documentDownloads.close(); transientToast?.cancel(); main.removeCallbacks(persistDraft); pdf?.close(); fileReviewer?.close(); nativeAgents.destroy(); sharedRelay.detachUI(this); super.onDestroy() }
+    override fun onStop() { keepDraft(); video?.pause(); fileReviewer?.pause(); nativeAgents.pause(); sharedRelay.detachUI(this); super.onStop() }
+    override fun onDestroy() { documentDownloads.close(); transientToast?.cancel(); main.removeCallbacks(persistDraft); pdf?.close(); video?.close(); fileReviewer?.close(); nativeAgents.destroy(); sharedRelay.detachUI(this); super.onDestroy() }
 
     private fun readRelays() { relays = runCatching { JSONObject(vault.read("state") ?: "{}").optJSONArray("relays") ?: JSONArray() }.getOrElse { JSONArray() } }
     private fun updateChrome() {
@@ -368,14 +369,14 @@ class MainActivity : ComponentActivity() {
             body.addView(card.space(0, 0, 0, 12))
         }
         body.addView(label("HERDR POCKET  ${BuildConfig.VERSION_NAME}", 12, accent).space(0, 28, 0, 8))
-        body.addView(label("原生 Agent 对话、终端、审批与文件工具\n基于 Herdr Mobile Relay 0.24.0 · AGPL-3.0-or-later\n内置预览：图片/PDF 最大 12 MiB，文本最大 1 MiB。超限文件可下载/分享，分片写入手机缓存，需要足够存储空间。", 12, muted))
+        body.addView(label("原生 Agent 对话、终端、审批与文件工具\n基于 Herdr Mobile Relay 0.24.0 · AGPL-3.0-or-later\n内置预览：图片/PDF 最大 12 MiB，文本最大 1 MiB，视频流式预览最大 512 MiB。超限文件可下载/分享，分片写入手机缓存，需要足够存储空间。", 12, muted))
         body.addView(button("查看开源许可证") { AlertDialog.Builder(this).setTitle("GNU AGPL v3").setMessage(assets.open("LICENSE").bufferedReader().readText()).setPositiveButton("关闭", null).show() }.space(0, 14, 0, 0))
     }
     private fun updateFileAccess(id: String, enabled: Boolean) {
         if (::sharedRelay.isInitialized) sharedRelay.rememberFileAccess(id, enabled)
         val changed = if (enabled) unrestrictedFiles.add(id) else unrestrictedFiles.remove(id)
         if (!changed) return
-        documentDownloads.cancel(); fileReviewer?.close(); fileReviewer = null
+        documentDownloads.cancel(); fileReviewer?.close(); fileReviewer = null; pdf?.close(); pdf = null; video?.close(); video = null
         if (id == relayId) {
             fileGeneration++; treeRequest++; treePending = false; busy = false; file = null; entries = JSONArray(); directoryPage = null; treeRoot = ""
             directory = if (enabled) selectedAgent?.optString("cwd").orEmpty().trim('/') else ""
@@ -636,8 +637,14 @@ class MainActivity : ComponentActivity() {
         val binding = selectedBinding() ?: return
         if (!selectedAgentIsCurrent()) return
         fileReviewer?.close()
-        val download: ((String, Boolean) -> Unit)? = if (capabilities[relayId]?.contains("workspace_file_download_v1") == true) { path, share -> downloadOriginal(path, share, binding, true) } else null
-        fileReviewer = DocumentReviewer(this, binding.cwd, { selectedBinding() == binding && selectedAgentIsCurrent() }, download, relayId in unrestrictedFiles) { requested, done ->
+        val captured = selectedAgent?.let { JSONObject(it.toString()) } ?: return
+        val id = relayId; val unrestricted = id in unrestrictedFiles
+        val downloadCap = capabilities[id]?.contains("workspace_file_download_v1") == true
+        val download: ((String, Boolean) -> Unit)? = if (downloadCap) { path, share -> downloadOriginal(path, share, binding, true) } else null
+        val chunker: ((JSONObject, (JSONObject?, String?) -> Unit) -> Unit)? = if (downloadCap) { payload, callback ->
+            engine.request(id, FileReadScope.apply(AgentProtocol.command(id, captured, "workspace_file_download"), unrestricted).apply { payload.keys().forEach { put(it, payload.get(it)) } }, 30000, callback)
+        } else null
+        fileReviewer = DocumentReviewer(this, binding.cwd, { (id in unrestrictedFiles) == unrestricted && selectedBinding() == binding && selectedAgentIsCurrent() }, download, unrestricted, chunker) { requested, done ->
             val extended = capabilities[relayId]?.any { it in setOf("workspace_mobile_files_v1", "workspace_file_read_v1") } == true
             if (capabilities[relayId]?.contains("workspace_file_download_v1") == true) {
                 val view = fileReviewer; val version = view?.requestVersion
@@ -667,8 +674,9 @@ class MainActivity : ComponentActivity() {
             saveButton = button("保存") { saveFile() }
             actions.addView(saveButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
         }
-        if (doc.optBoolean("preview_available", true) && (doc.optString("kind") in listOf("pdf", "image") || FileRules.isMarkdown(doc.optString("path")))) {
-            body.addView(button("全屏查看 · 缩放 / 阅读") { openFileReviewer(doc.optString("path")) })
+        if (doc.optBoolean("preview_available", true) && (doc.optString("kind") in listOf("pdf", "image", "video") || FileRules.isMarkdown(doc.optString("path")))) {
+            val actionLabel = if (doc.optString("kind") == "video") "全屏播放视频" else "全屏查看 · 缩放 / 阅读"
+            body.addView(button(actionLabel) { video?.pause(); openFileReviewer(doc.optString("path")) })
         }
         actions.addView(button("下载") { val docNow = file ?: return@button; if (capabilities[relayId]?.contains("workspace_file_download_v1") == true && draft == originalText) { selectedBinding()?.let { downloadOriginal(docNow.optString("path"), false, it) }; return@button }; pendingExport = FileRules.safeName(docNow.optString("path")) to currentBytes(); picker.launch(pendingExport!!.first) }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
         actions.addView(button("分享") { shareFile() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4); marginStart = dp(4) })
@@ -678,7 +686,7 @@ class MainActivity : ComponentActivity() {
         showFileBody(); updateEditorState()
     }
     private fun showFileBody() {
-        pdf?.close(); pdf = null; val holder = fileBody ?: return; holder.removeAllViews(); editor = null
+        pdf?.close(); pdf = null; video?.close(); video = null; val holder = fileBody ?: return; holder.removeAllViews(); editor = null
         val doc = file ?: return
         if (!doc.optBoolean("preview_available", true)) {
             holder.addView(label(doc.optString("preview_reason").ifBlank { "此文件不支持预览；可以下载或分享原文件" }, 15, muted).space(10, 24, 10, 0)); return
@@ -715,6 +723,28 @@ class MainActivity : ComponentActivity() {
                 options.inSampleSize = (maxOf(options.outWidth, options.outHeight) / 2048).coerceAtLeast(1); options.inJustDecodeBounds = false
                 val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
                 holder.addView(ImageView(this).apply { adjustViewBounds = true; setImageBitmap(bitmap); contentDescription = doc.optString("path") }, FrameLayout.LayoutParams(-1, -1))
+            }
+            "video" -> {
+                val captured = selectedAgent?.let { JSONObject(it.toString()) }
+                val binding = selectedBinding()
+                val id = relayId; val unrestricted = id in unrestrictedFiles; val generation = fileGeneration
+                if (captured != null && binding != null && capabilities[id]?.contains("workspace_file_download_v1") == true && VideoStreamSource.canStream(doc)) {
+                    val source = VideoStreamSource(
+                        path = doc.optString("path"),
+                        size = doc.getLong("size"),
+                        revision = doc.getString("download_revision"),
+                        mediaType = doc.optString("media_type").ifBlank { "video/mp4" },
+                        valid = { (id in unrestrictedFiles) == unrestricted && selectedBinding() == binding && selectedAgentIsCurrent() && fileGeneration == generation },
+                        fetchChunk = { payload, callback ->
+                            engine.request(id, FileReadScope.apply(AgentProtocol.command(id, captured, "workspace_file_download"), unrestricted).apply { payload.keys().forEach { put(it, payload.get(it)) } }, 30000, callback)
+                        },
+                        dispatch = { block -> main.post(block) }
+                    )
+                    video = VideoPreviewView(this, source) { selectedBinding()?.let { downloadOriginal(doc.optString("path"), false, it) } }
+                    holder.addView(video, FrameLayout.LayoutParams(-1, -1))
+                } else {
+                    holder.addView(label("此视频暂不支持流式预览。\n可以下载到手机，或分享给其他应用打开。", 15, muted).space(10, 24, 10, 0))
+                }
             }
             else -> holder.addView(label("此文件暂不支持预览。\n可以下载到手机，或分享给其他应用打开。", 15, muted).space(10, 24, 10, 0))
         }
@@ -754,7 +784,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun leaveFile(then: () -> Unit) {
         if (saving) { toast("正在保存，请稍候"); return }
-        val leave = { fileReviewer?.close(); fileReviewer = null; pdf?.close(); pdf = null; editor = null; file = null; fileGeneration++; then() }
+        val leave = { fileReviewer?.close(); fileReviewer = null; pdf?.close(); pdf = null; video?.close(); video = null; editor = null; file = null; fileGeneration++; then() }
         if (draft != originalText && file?.optString("kind") == "text") AlertDialog.Builder(this).setTitle("保留未保存的修改？").setMessage("可保留本机草稿，稍后从工作目录页面恢复。")
             .setPositiveButton("保留并返回") { _, _ -> keepDraft(); leave() }.setNegativeButton("继续编辑", null)
             .setNeutralButton("放弃修改") { _, _ -> vault.remove(draftKey()); leave() }.show()

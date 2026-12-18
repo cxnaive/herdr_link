@@ -17,6 +17,7 @@ object DocumentMime {
         "pdf" to "application/pdf", "zip" to "application/zip", "txt" to "text/plain",
         "csv" to "text/csv", "json" to "application/json", "png" to "image/png",
         "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "webp" to "image/webp", "gif" to "image/gif",
+        "mp4" to "video/mp4", "m4v" to "video/mp4", "webm" to "video/webm", "mov" to "video/quicktime",
         "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"

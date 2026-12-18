@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
+
+const MaxVideoPreviewBytes = 512 * 1024 * 1024
 
 // DownloadFile is read-only. download_revision is never a file-write token.
 // Metadata and chunks stay bounded even when the original file is very large.
@@ -88,15 +92,30 @@ func ReadDownloadChunk(workspace, path, cursor, expected string, metadata bool) 
 		media = "application/pdf"
 	case strings.HasPrefix(media, "image/") && media != "image/svg+xml":
 		kind = "image"
-	case utf8.Valid(textSample) && !bytes.ContainsRune(sample, 0):
-		kind = "text"
-		media = "text/plain"
+	default:
+		if videoMedia := detectVideoMediaType(sample, target.relPath, media); videoMedia != "" {
+			kind = "video"
+			media = videoMedia
+		} else if utf8.Valid(textSample) && !bytes.ContainsRune(sample, 0) {
+			kind = "text"
+			media = "text/plain"
+		}
 	}
-	preview := kind != "binary" && info.Size() <= MaxDocumentBytes && (kind != "text" || info.Size() <= maxTextBytes)
+	preview := false
+	switch kind {
+	case "video":
+		preview = info.Size() > 0 && info.Size() <= MaxVideoPreviewBytes
+	case "text":
+		preview = info.Size() <= maxTextBytes
+	case "pdf", "image":
+		preview = info.Size() <= MaxDocumentBytes
+	}
 	reason := ""
 	if !preview {
 		reason = "此文件不支持内置预览；仍可下载或分享原文件"
-		if info.Size() > MaxDocumentBytes {
+		if kind == "video" && info.Size() > MaxVideoPreviewBytes {
+			reason = "视频超过 512 MiB 在线预览限制；仍可下载或分享原文件"
+		} else if kind != "video" && info.Size() > MaxDocumentBytes {
 			reason = "文件超过 12 MiB 预览限制；仍可下载或分享原文件"
 		} else if kind == "text" && info.Size() > maxTextBytes {
 			reason = "文本超过 1 MiB 预览限制；仍可下载或分享原文件"
@@ -120,4 +139,53 @@ func ReadDownloadChunk(workspace, path, cursor, expected string, metadata bool) 
 		return DownloadFile{}, publicError("File changed during download; reopen it")
 	}
 	return result, nil
+}
+
+func detectVideoMediaType(sample []byte, relPath, detected string) string {
+	ext := strings.ToLower(filepath.Ext(relPath))
+	switch ext {
+	case ".m4a", ".m4b", ".m4p", ".m4r", ".aac", ".heic", ".heif", ".avif":
+		return ""
+	}
+	if len(sample) >= 12 && bytes.Equal(sample[4:8], []byte("ftyp")) {
+		boxSize := int(binary.BigEndian.Uint32(sample[0:4]))
+		if boxSize == 0 || (boxSize >= 12 && boxSize <= 64*1024) {
+			major := string(sample[8:12])
+			switch major {
+			case "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs",
+				"avif", "avis", "mif1", "msf1",
+				"M4A ", "M4B ", "M4P ", "M4R ":
+				return ""
+			case "qt  ":
+				return "video/quicktime"
+			case "isom", "iso2", "iso3", "iso4", "iso5", "iso6",
+				"mp41", "mp42", "avc1", "M4V ", "M4VH", "M4VP",
+				"dash", "msnv", "mp71", "f4v ",
+				"3gp4", "3gp5", "3gp6", "3gp7", "3g2a":
+				return "video/mp4"
+			}
+			limit := len(sample)
+			if boxSize > 0 && boxSize < limit {
+				limit = boxSize
+			}
+			for i := 16; i+4 <= limit; i += 4 {
+				brand := string(sample[i : i+4])
+				if (ext == ".mp4" || ext == ".m4v") && (brand == "mp41" || brand == "mp42" || brand == "isom" || brand == "avc1") {
+					return "video/mp4"
+				}
+				if ext == ".mov" && brand == "qt  " {
+					return "video/quicktime"
+				}
+			}
+		}
+	}
+	if len(sample) >= 4 && bytes.Equal(sample[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}) {
+		if bytes.Contains(bytes.ToLower(sample), []byte("webm")) {
+			return "video/webm"
+		}
+	}
+	if detected == "video/mp4" || detected == "video/webm" {
+		return detected
+	}
+	return ""
 }

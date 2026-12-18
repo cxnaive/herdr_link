@@ -126,3 +126,68 @@ func TestDocumentPreviewVerifiesCompleteDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDownloadChunkRandomAccessAndValidation(t *testing.T) {
+	data := make([]byte, DownloadChunkBytes*2+128)
+	for i := range data {
+		data[i] = byte(i * 31)
+	}
+	meta := FileMetadata{
+		Path:             "clips/demo.mp4",
+		Kind:             "video",
+		MediaType:        "video/mp4",
+		Size:             int64(len(data)),
+		ReadOnly:         true,
+		PreviewAvailable: true,
+		DownloadRevision: strings.Repeat("c", 64),
+	}
+	var seenCursors []string
+	s := fileRequester(func(_ context.Context, m Message) (Message, error) {
+		cursor := Text(m, "cursor")
+		seenCursors = append(seenCursors, cursor)
+		offset := int64(0)
+		if cursor != "" {
+			var err error
+			offset, err = strconv.ParseInt(cursor, 10, 64)
+			if err != nil {
+				t.Fatalf("bad cursor %q", cursor)
+			}
+		}
+		end := min(offset+DownloadChunkBytes, meta.Size)
+		b := data[offset:end]
+		next := ""
+		if end < meta.Size {
+			next = strconv.FormatInt(end, 10)
+		}
+		return Message{
+			"path":              meta.Path,
+			"kind":              meta.Kind,
+			"media_type":        meta.MediaType,
+			"size":              meta.Size,
+			"read_only":         true,
+			"download_revision": meta.DownloadRevision,
+			"offset":            offset,
+			"data":              base64.StdEncoding.EncodeToString(b),
+			"chunk_sha256":      fmt.Sprintf("%x", sha256.Sum256(b)),
+			"next_cursor":       next,
+		}, nil
+	})
+	tailOffset := int64(DownloadChunkBytes * 2)
+	tail, err := ReadDownloadChunk(t.Context(), s, Agent{}, meta, tailOffset)
+	if err != nil || !bytes.Equal(tail, data[tailOffset:]) {
+		t.Fatalf("tail chunk: len=%d err=%v", len(tail), err)
+	}
+	head, err := ReadDownloadChunk(t.Context(), s, Agent{}, meta, 0)
+	if err != nil || !bytes.Equal(head, data[:DownloadChunkBytes]) {
+		t.Fatalf("head chunk: len=%d err=%v", len(head), err)
+	}
+	if len(seenCursors) != 2 || seenCursors[0] != strconv.FormatInt(tailOffset, 10) || seenCursors[1] != "" {
+		t.Fatalf("unexpected cursors: %v", seenCursors)
+	}
+	if _, err := ReadDownloadChunk(t.Context(), s, Agent{}, meta, -1); err == nil {
+		t.Fatal("negative offset accepted")
+	}
+	if _, err := ReadDownloadChunk(t.Context(), s, Agent{}, meta, meta.Size+1); err == nil {
+		t.Fatal("out-of-bounds offset accepted")
+	}
+}

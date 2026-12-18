@@ -27,12 +27,14 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
     private val current: () -> Boolean,
     private val download: ((String, Boolean) -> Unit)? = null,
     private val unrestricted: Boolean = false,
+    private val downloadChunk: ((JSONObject, (JSONObject?, String?) -> Unit) -> Unit)? = null,
     private val fetch: (String, (JSONObject?, String?) -> Unit) -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var closed = false
     private var pdf: PdfPreview? = null
+    private var video: VideoPreviewView? = null
     private var image: ZoomImageView? = null
     private val thumbnails = ConversationImages(context)
     private var selected: ReviewReference? = null
@@ -99,17 +101,18 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
         confirmExternal(context, link)
     }
     private fun goBack() { if (history.isNotEmpty()) navigate(history.removeLast(), false) else close() }
+    fun pause() { video?.pause() }
     fun close() { if (dialog.isShowing) dialog.dismiss() else dispose() }
     private fun dispose() {
         if (closed) return
-        closed = true; generation++; pdf?.close(); pdf = null; image?.setBitmap(null); image = null; body.removeAllViews(); thumbnails.close(); history.clear(); selected = null; worker.shutdownNow()
+        closed = true; generation++; pdf?.close(); pdf = null; video?.close(); video = null; image?.setBitmap(null); image = null; body.removeAllViews(); thumbnails.close(); history.clear(); selected = null; worker.shutdownNow()
     }
     private fun navigate(ref: ReviewReference, remember: Boolean) {
         if (closed) return
         if (!current()) { close(); return }
         if (remember) selected?.let { if (history.size >= 12) history.removeFirst(); history.addLast(it) }
         selected = ref; val owner = ++generation
-        pdf?.close(); pdf = null; image?.setBitmap(null); image = null; thumbnails.clear(); controls.removeAllViews(); body.removeAllViews()
+        pdf?.close(); pdf = null; video?.close(); video = null; image?.setBitmap(null); image = null; thumbnails.clear(); controls.removeAllViews(); body.removeAllViews()
         fileActions.removeAllViews()
         if (download != null && ref.inlineImage == null && ref.path.isNotBlank()) {
             fileActions.addView(AgentStyle.button(context, "下载原文件", primary = true) { if (current()) download.invoke(ref.path, false) }.apply { contentDescription = "下载原文件到手机" }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
@@ -126,6 +129,27 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
             if (data.has("preview_available") && !data.optBoolean("preview_available")) {
                 failure(data.optString("preview_reason").ifBlank { "此文件不支持预览；可以下载或分享原文件" }, ref); return
             }
+            if (data.optString("kind") == "video") {
+                val chunker = downloadChunk
+                if (chunker != null && VideoStreamSource.canStream(data)) {
+                    body.removeAllViews()
+                    val source = VideoStreamSource(
+                        path = data.optString("path").ifBlank { ref.path },
+                        size = data.getLong("size"),
+                        revision = data.getString("download_revision"),
+                        mediaType = data.optString("media_type").ifBlank { "video/mp4" },
+                        valid = { !closed && owner == generation && isOpen && current() },
+                        fetchChunk = chunker,
+                        dispatch = { block -> main.post(block) }
+                    )
+                    val dl = download
+                    video = VideoPreviewView(context, source, if (dl != null) { { if (current()) dl.invoke(ref.path, false) } } else null)
+                    body.addView(video, FrameLayout.LayoutParams(-1, -1))
+                } else {
+                    failure("此视频暂不支持流式预览；可以下载或分享原文件", ref)
+                }
+                return
+            }
             worker.execute {
                 try {
                     val bytes = ReviewDecoding.bytes(data)
@@ -140,7 +164,7 @@ class DocumentReviewer(private val context: Context, private val cwd: String,
                             bitmap != null -> showImage(bitmap)
                             kind == "pdf" -> { pdf = PdfPreview(context, bytes, ref.page); body.addView(pdf, FrameLayout.LayoutParams(-1, -1)) }
                             text != null -> { rawMarkdown = ref.line > 0; showMarkdown(ref, text) }
-                            else -> failure("此文件不是可预览的图片、PDF 或文本", ref)
+                            else -> failure("此文件不是可预览的图片、PDF、视频或文本", ref)
                         }
                     }
                 } catch (_: Exception) { main.post { if (!closed && owner == generation) failure("文件无法解码、已损坏或超过预览大小限制", ref) } }
