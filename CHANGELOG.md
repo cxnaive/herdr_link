@@ -5,6 +5,22 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.10] - 2026-12-18
+
+### Added
+- Add end-to-end on-demand streaming video preview (`video/mp4`, `m4v`, `video/webm`, `video/quicktime`) up to 512 MiB across Relay, Desktop, and Android with zero new third-party dependencies, reusing authenticated random-access `workspace_file_download` chunks:
+  - Relay adds magic-byte ISO BMFF (`ftyp`) and WebM sniffing (excluding `m4a` audio and `heic`/`avif` images) and advertises `kind = "video"` with a 512 MiB streaming preview policy.
+  - Desktop adds an embedded untrusted WebView `<video>` player backed by a `127.0.0.1` loopback HTTP Range (`206 Partial Content`) server with a 16 MiB bounded LRU chunk cache, singleflight deduplication, 1-chunk read-ahead, and codec fallback guidance.
+  - Android adds an in-process `MediaDataSource` + `TextureView` + `MediaPlayer` streaming player with an 8 MiB bounded LRU chunk cache (no cleartext local HTTP), play/pause, `-10s`/`+10s`, seek scrubbing, mute, and lifecycle cleanup across both `DocumentReviewer` and the Workspace tab.
+- Add native UI zoom (`85%`–`150%` via shortcuts and Appearance settings), draggable Files panel split resizing, and responsive modal sizing on Desktop.
+- Add running-agent activity badges per project and bold highlight styling for non-zero running counts across Desktop and Android.
+
+### Changed
+- Widen Desktop conversation reading column to `1080px` while keeping narrow windows cleanly responsive.
+
+### Fixed
+- Show actionable OS credential-store unlock guidance and a one-click retry action on Desktop when reading the local keyring stalls at startup for more than 4 seconds (for example when GNOME Keyring stays locked after reboot).
+
 ## [0.3.9] - 2026-12-13
 
 ### Added
