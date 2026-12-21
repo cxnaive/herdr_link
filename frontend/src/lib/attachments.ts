@@ -575,7 +575,9 @@ export class AttachmentBatchController {
       for (let index = 0; index < uploadItems.length; index += 1) {
         const item = uploadItems[index];
         const attachment = finished.attachments[index];
-        if (!attachment.ref || attachment.name !== item.name || normalizedMime(attachment.media_type) !== item.mediaType
+        const returnedMime = normalizedMime(attachment.media_type);
+        if (!attachment.ref || attachment.name !== item.name
+          || (returnedMime !== item.mediaType && returnedMime !== 'application/octet-stream')
           || attachment.bytes !== item.bytes || attachment.sha256 !== item.digest) {
           throw { code: 'attachment_invalid_response' } satisfies AttachmentIssue;
         }

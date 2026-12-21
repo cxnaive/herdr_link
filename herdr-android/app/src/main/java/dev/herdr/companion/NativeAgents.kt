@@ -113,6 +113,17 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
     private var attachments = JSONArray()
     private var uploading = false
     private var uploadId = ""
+    private var uploadEpoch = 0
+    private var uploadAgent: JSONObject? = null
+    private data class PendingUpload(val files: List<PreparedAttachment>, val target: WorkspaceBinding, val epoch: Int)
+    private var pendingUpload: PendingUpload? = null
+    private val pendingUploadTimeout = Runnable {
+        val queued = pendingUpload ?: return@Runnable
+        pendingUpload = null
+        if (queued.epoch == uploadEpoch && uploading) {
+            finishUpload("连接未恢复，请重新添加附件")
+        }
+    }
     private var uiDraft = ""
     private val textInk get() = AgentStyle.ink
     private val muted get() = AgentStyle.muted
@@ -136,12 +147,12 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
             return built
         }
 
-    fun attach(container: FrameLayout) { host = container; active = true; render() }
+    fun attach(container: FrameLayout) { host = container; active = true; render(); maybeResumePendingUpload() }
     fun pause() { rememberConversation(); saveDraft(); active = false; updateImageAvailability(); stopStreams(); detailVisibility(false) }
     fun fileAccessChanged(id: String) { if (relay == id) { reviewer?.close(); reviewer = null; conversationImages.clear(); if (active) render() } }
-    fun destroy() { pause(); transientToast?.cancel(); speech?.stop(); speech?.shutdown(); conversationImages.close(); conversationCache.clear(); io.shutdown() }
-    fun back(): Boolean { if (selected == null) return false; rememberConversation(); saveDraft(); stopStreams(); selected = null; render(); return true }
-    fun open(relayId: String, agent: JSONObject) { rememberConversation(); saveDraft(); stopStreams(); composer = null; relay = relayId; selected = JSONObject(agent.toString()); runPresentation.clear(); terminalHistoryLines = 500; terminalHasMore = true; terminalHistoryMessage = ""; terminalSavedY = 0; terminalFollowing = true; terminalScroll = null; loadingOlderTerminal = false; terminalReadPending = false; expandedToolGroups.clear(); expandedToolItems.clear(); conversationImages.clear(); mode = if (AgentPresentation.terminalOnly(agent)) "terminal" else "conversation"; conversation = if (agent.optString("binding_state") == "conflict") ConversationState() else conversationCache.get(WorkspaceBinding.fromAgent(relayId, agent)) ?: ConversationState(); resumeOlderAfterReconnect = false; historyMessage = ""; attachments = JSONArray(); content = ""; fingerprint = ""; frame = JSONObject(); uploading = false; uiDraft = vault.read(draftKey()).orEmpty(); if (active) render() }
+    fun destroy() { cancelInFlightUpload(); pause(); transientToast?.cancel(); speech?.stop(); speech?.shutdown(); conversationImages.close(); conversationCache.clear(); io.shutdown() }
+    fun back(): Boolean { if (selected == null) return false; cancelInFlightUpload(); rememberConversation(); saveDraft(); stopStreams(); selected = null; render(); return true }
+    fun open(relayId: String, agent: JSONObject) { cancelInFlightUpload(); rememberConversation(); saveDraft(); stopStreams(); composer = null; relay = relayId; selected = JSONObject(agent.toString()); runPresentation.clear(); terminalHistoryLines = 500; terminalHasMore = true; terminalHistoryMessage = ""; terminalSavedY = 0; terminalFollowing = true; terminalScroll = null; loadingOlderTerminal = false; terminalReadPending = false; expandedToolGroups.clear(); expandedToolItems.clear(); conversationImages.clear(); mode = if (AgentPresentation.terminalOnly(agent)) "terminal" else "conversation"; conversation = if (agent.optString("binding_state") == "conflict") ConversationState() else conversationCache.get(WorkspaceBinding.fromAgent(relayId, agent)) ?: ConversationState(); resumeOlderAfterReconnect = false; historyMessage = ""; attachments = JSONArray(); content = ""; fingerprint = ""; frame = JSONObject(); uploading = false; uiDraft = vault.read(draftKey()).orEmpty(); if (active) render() }
     private fun name(agent: JSONObject) = AgentPresentation.title(agent)
     private fun current(): JSONObject? { val captured = selected ?: return null; val rows = inventory()[relay] ?: return null; return (0 until rows.length()).map { rows.getJSONObject(it) }.find { WorkspaceBinding.fromAgent(relay, it) == WorkspaceBinding.fromAgent(relay, captured) } }
     private fun role(id: String = relay) = engine.snapshot().optJSONObject("auth")?.optJSONObject("relays")?.optJSONObject(id)?.optString("role") ?: "reader"
@@ -175,7 +186,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                     resumeOlderAfterReconnect = resumeOlderAfterReconnect || (historyOlder && historyPending)
                     rememberConversation(); stopStreams(); historyMessage = "连接中断，已读历史保留；重连后继续"; updateHistoryControl(); stateLabel?.text = "连接中断 · 草稿和已读历史保留"
                 }
-                else if (active) startStreams()
+                else if (active) { startStreams(); maybeResumePendingUpload() }
                 updateRunStatus()
             }
             if (active && selected == null) renderList()
@@ -184,9 +195,9 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         if (event.optString("type") != "message") return
         val value = event.getJSONObject("message")
         when (value.optString("type")) {
-            "push_config" -> { configs[id] = value; if (active && selected == null) renderList() else if (id == relay && active) startStreams() }
+            "push_config" -> { configs[id] = value; if (active && selected == null) renderList() else if (id == relay && active) { startStreams(); maybeResumePendingUpload() } }
             "workspaces" -> { workspaces[id] = value.optJSONArray("workspaces") ?: JSONArray(); if (active && selected == null) renderList() else if (id == relay) updateIdentity() }
-            "inventory_status" -> { configs[id]?.put("inventory", value); if (active && selected == null) renderList() else if (id == relay) { updateImageAvailability(); updateSendState(); updateRunStatus() } }
+            "inventory_status" -> { configs[id]?.put("inventory", value); if (active && selected == null) renderList() else if (id == relay) { updateImageAvailability(); updateSendState(); updateRunStatus(); maybeResumePendingUpload() } }
             "activity_history" -> if (pendingActivityRelay == id) { pendingActivityRelay = null; showText("活动记录", value.optJSONArray("activities")?.toString(2).orEmpty()) }
             "agents", "blocked", "agent_update", "agent_removed" -> {
                 if (!active) return
@@ -217,7 +228,7 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
                         }
                         selected = JSONObject(updated.toString())
                         if (updated.optString("binding_state") == "conflict") { conversation = ConversationState(); renderConversation() }
-                        updateIdentity(); updateInteraction(); updateSendState()
+                        updateIdentity(); updateInteraction(); updateSendState(); maybeResumePendingUpload()
                         if (leaseChanged) startStreams()
                     }
                     updateImageAvailability(); updateRunStatus()
@@ -492,6 +503,8 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         composerPanel = panel; composer = panel.editor; sendButton = panel.sendButton
         layout.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         updateAttachments()
+        if (pendingUpload != null) composerPanel?.uploadStatus("正在等待连接恢复后上传附件…")
+        else if (uploading) composerPanel?.uploadStatus("正在上传附件…")
         updateSendState(); startStreams()
     }
     private fun renderTerminalWrapLabel(controls: LinearLayout, output: NativeTerminalView) {
@@ -1322,53 +1335,164 @@ class NativeAgents(private val context: Context, private val engine: RelayEngine
         }.show()
     }
     fun upload(uris: List<Uri>) {
-        if (uploading || !writable() || uris.isEmpty()) return
-        if (selected?.optString("agent") in listOf("pi", "omp") || frame.optBoolean("no_echo")) { toast("此输入方式暂不支持附件，请切换到支持附件的 Agent"); return }
-        if (uris.size + attachments.length() > 8) { toast("每次最多 8 个附件"); return }
-        uploading = true; updateSendState(); updateAttachments(); composerPanel?.uploadStatus("正在读取附件…"); val target = selected?.let { WorkspaceBinding.fromAgent(relay, it) } ?: return
+        if (uris.isEmpty()) return
+        if (uploading) { toast("正在上传附件，请稍候"); return }
+        val captured = selected ?: run { toast("请先选择 Agent"); return }
+        if (captured.optString("agent") in listOf("pi", "omp") || frame.optBoolean("no_echo")) { toast("此输入方式暂不支持附件，请切换到支持附件的 Agent"); return }
+        if (uris.size + attachments.length() > AttachmentUploadHelper.MAX_FILES) { toast("每条消息最多 ${AttachmentUploadHelper.MAX_FILES} 个附件"); return }
+        if (active && relay in online && inventoryReady() && !writable()) { toast("当前设备只读或会话暂不可发送附件"); return }
+        val target = WorkspaceBinding.fromAgent(relay, captured)
+        val existingBytes = (0 until attachments.length()).sumOf { attachments.getJSONObject(it).optLong("bytes", 0L) }
+        val ownerEpoch = ++uploadEpoch
+        clearPendingUpload()
+        uploading = true; updateSendState(); updateAttachments()
+        composerPanel?.uploadStatus(if (uris.size > 1) "正在读取 ${uris.size} 个附件…" else "正在读取附件…")
         io.execute {
-            val files = runCatching { uris.map { uri ->
-                val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else "attachment" } ?: "attachment"
-                val bytes = context.contentResolver.openInputStream(uri)!!.use { stream -> val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(65536); while (true) { val count = stream.read(buffer); if (count < 0) break; require(output.size() + count <= 20 * 1024 * 1024) { "单个附件最大 20 MiB" }; output.write(buffer, 0, count) }; output.toByteArray() }
-                require(bytes.isNotEmpty()); Triple(name, context.contentResolver.getType(uri) ?: "application/octet-stream", bytes)
-            }.also { require(it.sumOf { file -> file.third.size } <= 50 * 1024 * 1024) { "附件总量最大 50 MiB" } } }
+            val files = runCatching {
+                var batchBytes = existingBytes
+                uris.map { uri ->
+                    val rawName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+                    }
+                    val mediaType = AttachmentUploadHelper.normalizeMediaType(context.contentResolver.getType(uri))
+                    val name = AttachmentUploadHelper.sanitizeName(rawName, mediaType)
+                    val stream = context.contentResolver.openInputStream(uri) ?: error("无法读取所选附件：$name")
+                    val bytes = stream.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= AttachmentUploadHelper.MAX_FILE_BYTES) { "单个附件最大 20 MiB" }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    }
+                    require(bytes.isNotEmpty()) { "空文件无法作为附件上传" }
+                    batchBytes += bytes.size.toLong()
+                    require(batchBytes <= AttachmentUploadHelper.MAX_BATCH_BYTES) { "每条消息附件总量最大 50 MiB" }
+                    PreparedAttachment(name, mediaType, bytes)
+                }
+            }
             main.post {
-                if (target != selected?.let { WorkspaceBinding.fromAgent(relay, it) } || !active) { uploading = false; return@post }
-                if (files.isFailure) { finishUpload(files.exceptionOrNull()?.message ?: "附件无法读取"); return@post }
-                uploadFiles(files.getOrThrow(), target)
+                if (ownerEpoch != uploadEpoch) return@post
+                if (!sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) })) {
+                    finishUpload(null); return@post
+                }
+                if (files.isFailure) {
+                    finishUpload(files.exceptionOrNull()?.message ?: "附件无法读取"); return@post
+                }
+                val prepared = files.getOrThrow()
+                if (active && writable()) {
+                    uploadFiles(prepared, target, ownerEpoch)
+                } else {
+                    // System picker pauses the activity and returns inside super.onStart(),
+                    // before attach() and Relay reconnect finish. Queue briefly and auto-start.
+                    pendingUpload = PendingUpload(prepared, target, ownerEpoch)
+                    composerPanel?.uploadStatus("正在等待连接恢复后上传附件…")
+                    main.removeCallbacks(pendingUploadTimeout)
+                    main.postDelayed(pendingUploadTimeout, 15_000L)
+                }
             }
         }
+    }
+    private fun clearPendingUpload() {
+        main.removeCallbacks(pendingUploadTimeout)
+        pendingUpload = null
+    }
+    private fun maybeResumePendingUpload() {
+        val queued = pendingUpload ?: return
+        if (!active) return
+        if (queued.epoch != uploadEpoch || !sameLiveTerminal(queued.target, selected?.let { WorkspaceBinding.fromAgent(relay, it) })) {
+            clearPendingUpload()
+            if (uploading && queued.epoch == uploadEpoch) finishUpload(null)
+            return
+        }
+        if (writable()) {
+            clearPendingUpload()
+            uploadFiles(queued.files, queued.target, queued.epoch)
+        } else if (relay in online && inventoryReady()) {
+            clearPendingUpload()
+            finishUpload("当前设备只读或会话暂不可发送附件")
+        }
+    }
+    private fun cancelInFlightUpload() {
+        uploadEpoch++
+        clearPendingUpload()
+        val id = uploadId
+        val agent = uploadAgent ?: selected
+        uploadId = ""
+        uploadAgent = null
+        if (id.isNotBlank() && agent != null) {
+            cancelUploadSession(relay, agent, id)
+        }
+        if (uploading) {
+            uploading = false
+            composerPanel?.uploadStatus(null)
+            updateAttachments()
+            updateSendState()
+        }
+    }
+    private fun cancelUploadSession(relayId: String, agent: JSONObject, id: String) {
+        if (relayId.isBlank() || id.isBlank()) return
+        engine.send(relayId, AgentProtocol.command(relayId, agent, "upload_cancel").put("upload_id", id))
     }
     private fun sameLiveTerminal(a: WorkspaceBinding?, b: WorkspaceBinding?): Boolean =
         a != null && b != null && a.target.relay == b.target.relay && a.target.server == b.target.server &&
             a.target.pane == b.target.pane && a.target.terminal.isNotBlank() && a.target.terminal == b.target.terminal
-    private fun uploadFiles(files: List<Triple<String, String, ByteArray>>, target: WorkspaceBinding) {
-        val descriptors = JSONArray(files.map { JSONObject().put("name", it.first).put("media_type", it.second).put("bytes", it.third.size) })
-        request("upload_begin", JSONObject().put("files", descriptors)) { begin, error ->
-            if (error != null || begin == null) { finishUpload(error ?: "上传失败"); return@request }
-            uploadId = begin.optString("upload_id"); val chunkSize = begin.optInt("chunk_bytes", 262144).coerceIn(1, 262144)
-            val hashes = JSONArray(); fun nextFile(index: Int) {
-                if (!sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) }) || !active) { engine.send(target.target.relay, JSONObject().put("type", "upload_cancel").put("protocol", 3).put("target", target.target.json()).put("upload_id", uploadId)); finishUpload("Agent 已切换，上传已取消"); return }
-                if (index == files.size) {
-                    request("upload_finish", JSONObject().put("upload_id", uploadId).put("files", hashes)) { result, e ->
-                        if (e == null) { val refs = result?.optJSONArray("attachments") ?: JSONArray(); for (i in 0 until refs.length()) { val ref = refs.getJSONObject(i); files.getOrNull(i)?.let { file -> if (ref.optString("name").isBlank()) ref.put("name", file.first); ref.put("bytes", file.third.size) }; attachments.put(ref) } }
-                        finishUpload(e)
-                    }; return
+    private fun uploadFiles(files: List<PreparedAttachment>, target: WorkspaceBinding, ownerEpoch: Int) {
+        val live = current() ?: run { finishUpload("Agent 会话已变化，请重试"); return }
+        val capturedRelay = relay
+        val capturedAgent = JSONObject(live.toString())
+        uploadAgent = capturedAgent
+        AttachmentUploadHelper.uploadBatch(
+            files = files,
+            stillValid = { active && ownerEpoch == uploadEpoch && sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) }) },
+            send = { type, payload, timeoutMs, callback ->
+                val command = AgentProtocol.command(capturedRelay, capturedAgent, type)
+                payload.keys().forEach { command.put(it, payload.get(it)) }
+                engine.request(capturedRelay, command, timeoutMs, callback)
+            },
+            onUploadStarted = { id -> if (ownerEpoch == uploadEpoch) uploadId = id },
+            onProgress = { name, fileIndex, totalFiles, sent, total ->
+                if (ownerEpoch == uploadEpoch) {
+                    val pct = (sent * 100L / total.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+                    val prefix = if (totalFiles > 1) "上传 (${fileIndex + 1}/$totalFiles) " else "上传 "
+                    composerPanel?.uploadStatus("$prefix$name · $pct%")
                 }
-                val file = files[index]; val digest = sha(file.third); hashes.put(JSONObject().put("file_index", index).put("sha256", digest))
-                fun chunk(offset: Int, sequence: Int) {
-                    if (offset >= file.third.size) { nextFile(index + 1); return }
-                    val part = file.third.copyOfRange(offset, minOf(offset + chunkSize, file.third.size))
-                    composerPanel?.uploadStatus("上传 ${file.first} · ${offset * 100L / file.third.size}%")
-                    request("upload_chunk", JSONObject().put("upload_id", uploadId).put("file_index", index).put("sequence", sequence).put("data", Base64.getEncoder().encodeToString(part)).put("sha256", sha(part))) { result, e ->
-                        if (e != null || result?.optInt("next_sequence") != sequence + 1) { finishUpload(e ?: "上传块确认异常"); return@request }
-                        if (!sameLiveTerminal(target, selected?.let { WorkspaceBinding.fromAgent(relay, it) }) || !active) nextFile(index) else chunk(offset + part.size, sequence + 1)
-                    }
-                }; chunk(0, 0)
-            }; nextFile(0)
-        }
+            },
+            onDone = { confirmed, err, cancelId ->
+                if (ownerEpoch != uploadEpoch) {
+                    if (cancelId.isNotBlank()) cancelUploadSession(capturedRelay, capturedAgent, cancelId)
+                    return@uploadBatch
+                }
+                if (err == null && confirmed != null) {
+                    confirmed.forEach { attachments.put(it) }
+                    uploadId = ""
+                    finishUpload(null)
+                } else {
+                    uploadId = cancelId
+                    finishUpload(err ?: "上传失败", capturedRelay, capturedAgent)
+                }
+            }
+        )
     }
-    private fun finishUpload(error: String?) { uploading = false; if (error != null) { if (uploadId.isNotBlank()) selected?.let { engine.send(relay, AgentProtocol.command(relay, it, "upload_cancel").put("upload_id", uploadId)) }; toast(error) }; uploadId = ""; composerPanel?.uploadStatus(null); updateAttachments(); updateSendState() }
+    private fun finishUpload(error: String?, cancelRelay: String = relay, cancelAgent: JSONObject? = uploadAgent ?: selected) {
+        clearPendingUpload()
+        uploading = false
+        val idToCancel = uploadId
+        uploadId = ""
+        uploadAgent = null
+        if (error != null) {
+            if (idToCancel.isNotBlank() && cancelAgent != null) {
+                cancelUploadSession(cancelRelay, cancelAgent, idToCancel)
+            }
+            toast(error)
+        }
+        composerPanel?.uploadStatus(null)
+        updateAttachments()
+        updateSendState()
+    }
     private fun updateAttachments() {
         composerPanel?.attachments((0 until attachments.length()).map { val file = attachments.getJSONObject(it); NativeComposerView.Attachment(file.optString("name", "附件"), file.optLong("bytes")) }, !uploading && !inputPending) { index ->
             if (!uploading && !inputPending) { attachments.remove(index); updateAttachments(); updateSendState() }

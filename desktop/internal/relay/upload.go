@@ -77,11 +77,12 @@ func Upload(ctx context.Context, r Requester, agent Agent, files []UploadFile, p
 	if chunkSize < 1 || chunkSize > 262144 {
 		return nil, errors.New("上传分块大小无效")
 	}
-	hashes := []Message{}
+	hashes := make([]Message, 0, len(files))
 	var sent int64
+	sequence := 0
 	for i, f := range files {
 		hashes = append(hashes, Message{"file_index": i, "sha256": digest(f.Data)})
-		for offset, sequence := 0, 0; offset < len(f.Data); sequence++ {
+		for offset := 0; offset < len(f.Data); sequence++ {
 			if err = ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -96,7 +97,7 @@ func Upload(ctx context.Context, r Requester, agent Agent, files []UploadFile, p
 			if e != nil {
 				return nil, e
 			}
-			if Number(ack, "next_sequence") != int64(sequence+1) {
+			if Number(ack, "next_sequence") != int64(sequence+1) || (ack["file_index"] != nil && Number(ack, "file_index") != int64(i)) {
 				return nil, errors.New("上传分块确认不一致")
 			}
 			offset += len(part)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cxnaive/herdr-desktop/internal/relay"
 	"github.com/egoist/mygo"
@@ -55,9 +56,79 @@ func readUploadFiles(paths []string) ([]relay.UploadFile, error) {
 			media = http.DetectContentType(data)
 		}
 		media, _, _ = mime.ParseMediaType(media)
-		files = append(files, relay.UploadFile{Name: filepath.Base(path), MediaType: media, Data: data})
+		media = strings.ToLower(strings.TrimSpace(media))
+		if media == "image/jpg" {
+			media = "image/jpeg"
+		}
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		files = append(files, relay.UploadFile{Name: sanitizeUploadName(filepath.Base(path), media), MediaType: media, Data: data})
 	}
 	return files, nil
+}
+
+func sanitizeUploadName(raw, mediaType string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 || r == '/' || r == '\\' {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	if clean == "" || clean == "." || clean == ".." {
+		clean = "attachment"
+	}
+	if filepath.Ext(clean) == "" {
+		switch strings.ToLower(strings.TrimSpace(mediaType)) {
+		case "image/jpeg":
+			clean += ".jpg"
+		case "image/png":
+			clean += ".png"
+		case "image/webp":
+			clean += ".webp"
+		case "image/gif":
+			clean += ".gif"
+		case "image/heic":
+			clean += ".heic"
+		case "image/heif":
+			clean += ".heif"
+		case "application/pdf":
+			clean += ".pdf"
+		}
+	}
+	const maxBytes = 128
+	if len(clean) <= maxBytes {
+		return clean
+	}
+	ext := filepath.Ext(clean)
+	if len(ext) > 32 || len(ext) >= len(clean) {
+		ext = ""
+	}
+	stem := strings.TrimSuffix(clean, ext)
+	budget := maxBytes - len(ext)
+	if budget < 1 {
+		ext = ""
+		budget = maxBytes
+	}
+	cut := 0
+	for i := range stem {
+		if i > budget {
+			break
+		}
+		cut = i
+	}
+	if len(stem) <= budget {
+		cut = len(stem)
+	}
+	truncated := strings.TrimSpace(stem[:cut])
+	if truncated == "" || truncated == "." || truncated == ".." {
+		truncated = "attachment"
+	}
+	for len(truncated)+len(ext) > maxBytes && len(truncated) > 1 {
+		_, size := utf8.DecodeLastRuneInString(truncated)
+		truncated = truncated[:len(truncated)-size]
+	}
+	return truncated + ext
 }
 func (a *application) pickAttachments(m *machine, chat *conversation) {
 	if !uploadEnabled(m, chat) {

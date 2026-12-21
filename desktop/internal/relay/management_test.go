@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -225,5 +226,69 @@ func TestExpiredAttachmentsAndInvitationValidation(t *testing.T) {
 	Object(data["invitation"])["secret"] = "bad"
 	if _, err = InvitationLink(c, data, now); err == nil {
 		t.Fatal("invalid invitation exposed")
+	}
+}
+
+func TestMultiFileUploadUsesMonotonicSequenceAcrossFiles(t *testing.T) {
+	agent := Agent{Target: Target{ServerSessionID: "primary", PaneID: "pane", TerminalID: "terminal", Generation: 3}}
+	files := []UploadFile{
+		{Name: "photo1.jpg", MediaType: "image/jpeg", Data: []byte("12345")},
+		{Name: "photo2.png", MediaType: "image/png", Data: []byte("abcdefg")},
+		{Name: "photo3.webp", MediaType: "image/webp", Data: []byte("XYZ")},
+	}
+	expectedFile := 0
+	expectedSeq := 0
+	received := make([][]byte, len(files))
+	var seenPairs [][2]int
+	req := fileRequester(func(_ context.Context, m Message) (Message, error) {
+		switch Text(m, "type") {
+		case "upload_begin":
+			return Message{"upload_id": "batch-1", "chunk_bytes": 4}, nil
+		case "upload_chunk":
+			fileIdx := int(Number(m, "file_index"))
+			seq := int(Number(m, "sequence"))
+			seenPairs = append(seenPairs, [2]int{fileIdx, seq})
+			if fileIdx != expectedFile || seq != expectedSeq {
+				return nil, fmt.Errorf("upload_chunk_out_of_order: got (%d,%d) want (%d,%d)", fileIdx, seq, expectedFile, expectedSeq)
+			}
+			part, err := base64.StdEncoding.DecodeString(Text(m, "data"))
+			if err != nil || Text(m, "sha256") != digest(part) {
+				t.Fatal("invalid chunk digest")
+			}
+			received[fileIdx] = append(received[fileIdx], part...)
+			expectedSeq++
+			if len(received[fileIdx]) == len(files[fileIdx].Data) {
+				expectedFile++
+			}
+			return Message{"file_index": fileIdx, "next_sequence": expectedSeq, "received_bytes": len(received[fileIdx])}, nil
+		case "upload_finish":
+			if expectedFile != len(files) {
+				t.Fatalf("finished early: expectedFile=%d", expectedFile)
+			}
+			out := make([]Attachment, len(files))
+			for i, f := range files {
+				if !bytes.Equal(received[i], f.Data) {
+					t.Fatalf("file %d bytes mismatch", i)
+				}
+				out[i] = Attachment{
+					Ref:       strings.Repeat(fmt.Sprintf("%d", i+1), 32),
+					Name:      f.Name,
+					Bytes:     int64(len(f.Data)),
+					MediaType: f.MediaType,
+					SHA256:    digest(f.Data),
+					ExpiresAt: time.Now().Add(time.Hour),
+				}
+			}
+			return Message{"attachments": out}, nil
+		}
+		return nil, errors.New("unexpected request")
+	})
+	atts, err := Upload(t.Context(), req, agent, files, nil)
+	if err != nil || len(atts) != 3 {
+		t.Fatalf("multi-file upload failed: atts=%d err=%v", len(atts), err)
+	}
+	wantPairs := [][2]int{{0, 0}, {0, 1}, {1, 2}, {1, 3}, {2, 4}}
+	if !reflect.DeepEqual(seenPairs, wantPairs) {
+		t.Fatalf("chunks = %v, want %v", seenPairs, wantPairs)
 	}
 }

@@ -433,6 +433,49 @@ describe('attachment batches', () => {
     expect(sequences).toEqual([0, 1]);
   });
 
+  it('accepts relay application/octet-stream fallback on upload_finish', async () => {
+    const controller = new AttachmentBatchController({
+      server_session_id: 'server-session',
+      pane_id: 'pane',
+      terminal_id: 'terminal',
+      agent_session_id: 'session',
+      generation: 1,
+    }, {
+      begin: async () => ({
+        upload_id: 'upload-fallback-mime',
+        chunk_bytes: 16,
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        limits: { max_files: 8, max_file_bytes: 1024, max_batch_bytes: 2048 },
+      }),
+      chunk: async (request) => ({
+        file_index: request.file_index,
+        next_sequence: request.sequence + 1,
+        received_bytes: request.data.byteLength,
+      }),
+      finish: async (request) => ({
+        attachments: [{
+          ref: 'ref-generic-fallback',
+          name: 'wechat.jpg',
+          media_type: 'application/octet-stream',
+          bytes: 4,
+          sha256: request.files[0].sha256,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }],
+      }),
+      cancel: async () => undefined,
+    }, {
+      maxFiles: 8,
+      maxFileBytes: 1024,
+      maxBatchBytes: 2048,
+      maxChunkBytes: 16,
+    });
+    controller.select([new File(['webp'], 'wechat.jpg', { type: 'image/jpeg' })]);
+
+    const uploaded = await controller.upload();
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]).toMatchObject({ ref: 'ref-generic-fallback', media_type: 'application/octet-stream' });
+  });
+
   it('falls back to incremental hashing when the worker fails after construction', async () => {
     const terminate = vi.fn();
     class FailingWorker {

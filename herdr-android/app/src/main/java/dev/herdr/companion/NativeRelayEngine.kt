@@ -36,10 +36,12 @@ class RelayEngine(private val context: Context, private val vault: Vault, privat
         val id = value.optString("request_id"); val entry = pending[id] ?: return
         if (entry.relay != event.optString("relayId")) return
         pending.remove(id); main.removeCallbacks(entry.timeout)
+        val errorObj = value.optJSONObject("error")
         val error = when {
-            type == "error" -> value.optJSONObject("error")?.optString("code") ?: value.optString("error", "请求被拒绝")
+            type == "error" -> AttachmentUploadHelper.errorMessage(errorObj?.optString("code")?.takeIf { it.isNotBlank() } ?: value.optString("error", "请求被拒绝"))
             value.has("ok") && !value.optBoolean("ok") -> (if (value.optString("phase") in listOf("dispatched_unknown", "unconfirmed")) "执行结果未确认：" else "") + value.optString("error", "操作失败")
-            value.has("error") && value.optString("error").isNotBlank() && value.optString("error") != "null" -> value.optString("error")
+            errorObj != null -> AttachmentUploadHelper.errorMessage(errorObj.optString("code").ifBlank { errorObj.optString("message").ifBlank { "操作失败" } })
+            value.has("error") && value.optString("error").isNotBlank() && value.optString("error") != "null" -> AttachmentUploadHelper.errorMessage(value.optString("error"))
             else -> null
         }
         entry.callback(if (error == null) (value.optJSONObject("data") ?: value.optJSONObject("result") ?: value).apply { if (value.has("phase")) put("_phase", value.get("phase")) } else null, error)
