@@ -5,6 +5,14 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-21
+
+### Fixed
+- Fix multi-file / multi-image batch attachment uploads failing on both **Android** and **Desktop** by keeping `upload_chunk` `sequence` strictly monotonic across all files in an upload session (`0, 1, 2, ...`) instead of resetting to `0` on each file, and validating `file_index`, `next_sequence`, `ref`, and `sha256`.
+- Fix Android attachment picker lifecycle race (`onStop`/`super.onStart()` returning before `attach()` and Relay reconnect complete) by reading selected URIs immediately while the picker grant is live, queuing briefly until the connection recovers, locking the upload session onto the captured `upload_begin` target so `agent_update` events cannot drop callbacks or freeze the composer, unwrapping structured Relay `upload_*_result` error codes into readable Chinese messages, and extending per-chunk timeouts to 45s.
+- Sanitize upload filenames on Android and Desktop (stripping control/path characters, normalizing `image/jpg` → `image/jpeg`, appending canonical extensions for extensionless gallery images, and safely truncating UTF-8 names to Relay's 128-byte limit while preserving extensions).
+- Allow Web `AttachmentBatchController` to accept Relay's legitimate `application/octet-stream` MIME fallback on `upload_finish` (for example when a `.jpg` contains WebP/PNG bytes) while still verifying ref, filename, size, and SHA-256.
+
 ## [0.3.10] - 2026-12-18
 
 ### Added
